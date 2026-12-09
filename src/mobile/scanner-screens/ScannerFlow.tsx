@@ -10,7 +10,13 @@ import { GeneralButton } from '@/components/ui/buttons/GeneralButton';
 import { useRideNarration } from '@/hooks/useRideNarration';
 import { useRideSession } from '@/hooks/useRideSession';
 import { errorMessage } from '@/lib/errors';
-import { abandonRide, confirmFaces, failFaces, markFaceVerified } from '@/services/rideSession';
+import {
+  abandonRide,
+  confirmFaces,
+  failFaces,
+  markFaceVerified,
+  watchBoardingOnly,
+} from '@/services/rideSession';
 import type { FloorKey, StaffRoleKey } from '@/types/database';
 
 export type VerificationSession = {
@@ -39,6 +45,8 @@ export function ScannerFlow({ onExit }: ScannerFlowProps) {
   const pendingFace = verifying ? (ride.riders.find((rider) => !rider.faceVerified) ?? null) : null;
 
   useRideNarration(ride.boarding, stage.step === 'barcode');
+
+  useEffect(() => watchBoardingOnly(), []);
 
   useEffect(() => {
     if (!verifying) {
@@ -144,6 +152,11 @@ export function ScannerFlow({ onExit }: ScannerFlowProps) {
           onPress={handleAbandon}
         />
       </>
+    ) : phase === 'vacate' && !ride.boardingError ? (
+      <HintRow tone="warning" title="Someone is in the car without scanning">
+        They must step out and scan first. Outside buttons are paused until the car is empty or a
+        badge is scanned.
+      </HintRow>
     ) : null;
 
   return (

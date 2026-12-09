@@ -55,3 +55,24 @@ export class StableCounter {
     this.steady = 0;
   }
 }
+
+export class PresenceGate {
+  private occupied: boolean | null = null;
+  private last = false;
+  private run = 0;
+
+  update(count: number): boolean | null {
+    const present = count > 0;
+    this.run = present === this.last ? this.run + 1 : 1;
+    this.last = present;
+    const needed = present ? OVERHEAD_COUNTING.occupiedFrames : OVERHEAD_COUNTING.emptyFrames;
+    if (this.run >= needed) this.occupied = present;
+    return this.occupied;
+  }
+
+  reset() {
+    this.occupied = null;
+    this.last = false;
+    this.run = 0;
+  }
+}

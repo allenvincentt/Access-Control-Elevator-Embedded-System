@@ -136,6 +136,7 @@ Device name `ElevatorTerminal`, MTU 247.
 | `grant` | `floors[]`, `token`, `staff` | Start a ride, or join an existing boarding. Errors: `busy`, `no_authorized_floors`, `await_floor`, `car_full`, `floor_locked`. |
 | `verify` | `passed` 0/1 | Face check result. Only valid in VERIFYING. |
 | `occupancy` | `count` 0-16 | Overhead count. Only valid in COUNTING. |
+| `presence` | `count` 0/1 | Whether anyone is in the car. Sent every second outside COUNTING. Not acknowledged. |
 | `reset` | - | Cancel the session. |
 
 Acks are returned in status field `ak` (`"id"` or `"id!error"`). Commands are queued in a 4-slot ring and drained by `loop()`.
@@ -146,6 +147,7 @@ Acks are returned in status field `ak` (`"id"` or `"id!error"`). Commands are qu
 | --- | --- |
 | Door authorization | Door opens only if the floor is authorized or a grant is active at that floor (emergency overrides). |
 | Emergency button | Locks other buttons, clears calls, cancels ride, loops alarm, opens door, blocks closing. |
+| Unscanned rider | Door closed, no valid ride, camera sees a person: door reopens and the in-car phone says "Please step out and do scan first." every 8 s. Buttons stay off until the car is empty for 3 s or a badge is scanned. Emergency always works. |
 | Lift fault | No floor switch within 10 s of motion: motor stops, lift locks, cleared by moving car onto any floor switch. |
 | Homing at boot | Drives down up to 20 s to find the lobby switch. |
 | Dispatch | Collective style: stops for inside calls and same-direction hall calls. |

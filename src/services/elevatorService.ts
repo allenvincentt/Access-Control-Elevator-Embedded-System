@@ -23,7 +23,7 @@ const BOARDING_FAULT_TOLERANCE = 3;
 
 export type ElevatorState = 'idle' | 'door_open' | 'traveling';
 export type ElevatorSessionResult = 'none' | 'arrived' | 'timeout' | 'cancelled';
-export type RidePhase = 'idle' | 'boarding' | 'verifying' | 'counting' | 'cleared';
+export type RidePhase = 'idle' | 'boarding' | 'verifying' | 'counting' | 'cleared' | 'vacate';
 export type RideFault =
   | 'none'
   | 'mismatch'
@@ -598,7 +598,8 @@ function readRidePhase(value: unknown): RidePhase {
   return value === 'boarding' ||
     value === 'verifying' ||
     value === 'counting' ||
-    value === 'cleared'
+    value === 'cleared' ||
+    value === 'vacate'
     ? value
     : 'idle';
 }
@@ -677,6 +678,11 @@ export async function reportOccupancy(count: number): Promise<void> {
   assertConfigured();
   const cmdId = nextCommandId();
   await writeCommand({ action: 'occupancy', count: Math.max(0, Math.trunc(count)) }, cmdId);
+}
+
+export async function reportPresence(occupied: boolean): Promise<void> {
+  assertConfigured();
+  await writeCommand({ action: 'presence', count: occupied ? 1 : 0 }, nextCommandId());
 }
 
 async function readBoardingFromChar(): Promise<BoardingStatus> {

@@ -67,6 +67,7 @@ let statusInFlight = false;
 let boardingInFlight = false;
 let pollFailures = 0;
 let boardingFailures = 0;
+let boardingObservers = 0;
 let settling = false;
 let overCounted = false;
 let lastDeniedSeq: number | null = null;
@@ -95,7 +96,7 @@ function stopWatchers() {
     clearInterval(statusTimer);
     statusTimer = null;
   }
-  if (boardingTimer) {
+  if (boardingTimer && boardingObservers === 0) {
     clearInterval(boardingTimer);
     boardingTimer = null;
   }
@@ -316,11 +317,13 @@ export async function refreshBoarding(): Promise<void> {
 }
 
 export function watchBoardingOnly(): () => void {
+  boardingObservers += 1;
   if (!boardingTimer) {
     boardingTimer = setInterval(() => void pollBoarding(), BOARDING_POLL_MS);
   }
   void pollBoarding();
   return () => {
+    boardingObservers = Math.max(0, boardingObservers - 1);
     if (state.riders.length > 0) return;
     stopWatchers();
   };

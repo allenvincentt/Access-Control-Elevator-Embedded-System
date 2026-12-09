@@ -3,7 +3,7 @@ import type { FloorKey } from '@/types/database';
 
 export type ElevatorState = 'idle' | 'door_open' | 'traveling';
 export type ElevatorSessionResult = 'none' | 'arrived' | 'timeout' | 'cancelled';
-export type RidePhase = 'idle' | 'boarding' | 'verifying' | 'counting' | 'cleared';
+export type RidePhase = 'idle' | 'boarding' | 'verifying' | 'counting' | 'cleared' | 'vacate';
 export type RideFault =
   | 'none'
   | 'mismatch'
@@ -76,6 +76,10 @@ export async function reportFaceCheck(_passed: boolean): Promise<void> {
 }
 
 export async function reportOccupancy(_count: number): Promise<void> {
+  unsupported();
+}
+
+export async function reportPresence(_occupied: boolean): Promise<void> {
   unsupported();
 }
 

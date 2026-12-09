@@ -12,7 +12,7 @@ static const char *STATUS_CHAR_UUID = "6e6c0002-b5a3-f393-e0a9-e50e24dcca9e";
 static const char *COMMAND_CHAR_UUID = "6e6c0003-b5a3-f393-e0a9-e50e24dcca9e";
 static const char *BOARDING_CHAR_UUID = "6e6c0004-b5a3-f393-e0a9-e50e24dcca9e";
 static const char *DEVICE_KEY = "Elevator123";
-static const char *FIRMWARE_BUILD = "261210-1";
+static const char *FIRMWARE_BUILD = "261210-2";
 
 static const uint8_t INSIDE_FLOOR_BUTTON_COUNT = 3;
 static const uint8_t HALL_CALL_COUNT = 4;
@@ -66,6 +66,10 @@ static const uint32_t FACE_CHECK_WAIT_MS = 180000;
 static const uint8_t OCCUPANCY_MAX_ATTEMPTS = 3;
 static const uint8_t OCCUPANCY_CONFIRM_REPORTS = 3;
 static const uint8_t RIDER_LIMIT = 16;
+static const uint32_t CABIN_REPORT_STALE_MS = 5000;
+static const uint32_t CABIN_CONFIRM_MS = 2500;
+static const uint32_t CABIN_SETTLE_MS = 4000;
+static const uint32_t VACATE_CLEAR_MS = 3000;
 static const uint8_t ACK_SLOTS = 4;
 static const uint8_t COMMAND_SLOTS = 4;
 static const size_t BLE_PACKET_MAX_BYTES = 180;
@@ -211,7 +215,8 @@ enum RidePhase {
   RIDE_BOARDING,
   RIDE_COUNTING,
   RIDE_CLEARED,
-  RIDE_VERIFYING
+  RIDE_VERIFYING,
+  RIDE_VACATE
 };
 
 static void publishStatus();
@@ -220,6 +225,7 @@ static void publishBoarding();
 static void resetRide();
 static void restartCount();
 static bool rideActive();
+static void clearGrant();
 static void beginDoorMotion(bool opening);
 static void armDoorHold(uint32_t now);
 static void beginMoving();
@@ -326,6 +332,15 @@ static uint32_t faceCheckStartedAt = 0;
 static bool countReported = false;
 static const char *rideFault = "none";
 static uint32_t rideFaultSeq = 0;
+
+static bool cabinOccupied = false;
+static bool cabinReported = false;
+static uint32_t cabinReportedAt = 0;
+static bool idleClosed = false;
+static uint32_t idleClosedSince = 0;
+static bool vacateEmptying = false;
+static uint32_t vacateEmptySince = 0;
+static bool emergencyRelease = false;
 
 static bool buttonStableHigh[BUTTON_COUNT];
 static bool buttonLastReadHigh[BUTTON_COUNT];
@@ -458,15 +473,23 @@ static void setEmergency(bool active) {
   if (active) {
     clearAllCalls();
     travelDirection = 0;
-    if (rideActive()) {
+    if (rideActive() || (grantActive && !pendingGrantClear)) {
       rideFault = "cancelled";
       rideFaultSeq++;
+      sessionResult = "cancelled";
+      selectedFloorIndex = -1;
     }
     resetRide();
+    clearGrant();
+    if (state == STATE_DOOR_OPEN || travelPhase == TRAVEL_AWAIT_DOOR) {
+      state = STATE_IDLE;
+      travelPhase = TRAVEL_NONE;
+    }
+    emergencyRelease = state == STATE_TRAVELING;
     publishBoarding();
     startTone(EMERGENCY_ALARM, EMERGENCY_ALARM_STEPS, true);
     Serial.println("[emergency] alarm ON, buttons locked out");
-    if (travelPhase == TRAVEL_NONE || travelPhase == TRAVEL_AWAIT_DOOR) {
+    if (travelPhase == TRAVEL_NONE) {
       beginDoorMotion(true);
     }
   } else {
@@ -702,6 +725,9 @@ static void releaseServos() {
 }
 
 static bool doorOpenAuthorized() {
+  if (ridePhase == RIDE_VACATE) {
+    return true;
+  }
   if (floorAuthorized[currentFloor]) {
     return true;
   }
@@ -727,7 +753,7 @@ static void beginDoorMotion(bool opening) {
     Serial.println("[door] close refused, emergency active");
     return;
   }
-  if (opening && !emergencyActive && !doorOpenAuthorized()) {
+  if (opening && !emergencyActive && !emergencyRelease && !doorOpenAuthorized()) {
     Serial.print("[door] open refused, no verified authorization for ");
     Serial.println(FLOOR_KEY[currentFloor]);
     return;
@@ -768,6 +794,18 @@ static void clearGrant() {
 
 static bool rideActive() {
   return ridePhase == RIDE_BOARDING || ridePhase == RIDE_VERIFYING || ridePhase == RIDE_COUNTING;
+}
+
+static bool cabinTrusted() {
+  return rideActive() || ridePhase == RIDE_CLEARED || (grantActive && !pendingGrantClear);
+}
+
+static bool cabinReportFresh() {
+  return cabinReported && millis() - cabinReportedAt < CABIN_REPORT_STALE_MS;
+}
+
+static bool cabinOccupiedNow() {
+  return cabinOccupied && cabinReportFresh();
 }
 
 static void resetRide() {
@@ -838,6 +876,7 @@ static void serviceDoor() {
   uint32_t holdMs = (state == STATE_DOOR_OPEN) ? DOOR_BOARDING_HOLD_MS
                                                : DOOR_ARRIVAL_HOLD_MS;
   if (doorState == DOOR_OPEN && !emergencyActive && !boardingHold &&
+      ridePhase != RIDE_VACATE &&
       now - doorOpenSince >= holdMs) {
     Serial.print("[door] hold elapsed after ");
     Serial.print(holdMs / 1000);
@@ -1004,6 +1043,9 @@ static void drawArrow(bool up) {
 static const char *captionText() {
   if (emergencyActive) {
     return "EMERGENCY";
+  }
+  if (ridePhase == RIDE_VACATE) {
+    return "PLEASE STEP OUT";
   }
   if (ridePhase == RIDE_VERIFYING) {
     return "FACE CHECK";
@@ -1357,6 +1399,9 @@ static const char *ridePhaseName() {
   }
   if (ridePhase == RIDE_CLEARED) {
     return "cleared";
+  }
+  if (ridePhase == RIDE_VACATE) {
+    return "vacate";
   }
   return "idle";
 }
@@ -1782,6 +1827,20 @@ static void processOccupancy(const String &body) {
   }
 }
 
+static void processPresence(const String &body) {
+  int32_t count = extractJsonInt(body, "count", -1);
+  if (count < 0) {
+    return;
+  }
+  bool occupied = count > 0;
+  if (!cabinReported || occupied != cabinOccupied) {
+    Serial.println(occupied ? "[cabin] someone is inside" : "[cabin] empty");
+  }
+  cabinOccupied = occupied;
+  cabinReported = true;
+  cabinReportedAt = millis();
+}
+
 static void processCommand(const String &body) {
   char action[16];
   char cmdId[24];
@@ -1790,6 +1849,11 @@ static void processCommand(const String &body) {
 
   uint16_t oversize = oversizeWriteLen;
   oversizeWriteLen = 0;
+
+  if (oversize == 0 && strcmp(action, "presence") == 0 && commandAuthorized(body)) {
+    processPresence(body);
+    return;
+  }
 
   Serial.print("[command] rx ");
   Serial.print(body.length());
@@ -2034,6 +2098,10 @@ static void startDispatch() {
   if (doorState != DOOR_CLOSED || !anyCallPending()) {
     return;
   }
+  if (!cabinTrusted() &&
+      (!idleClosed || millis() - idleClosedSince < CABIN_SETTLE_MS || cabinOccupiedNow())) {
+    return;
+  }
 
   int8_t sensed = sensedFloor();
   bool lost = sensed < 0;
@@ -2097,12 +2165,13 @@ static void finishArrival() {
   if (doorOpenAuthorized()) {
     pendingGrantClear = true;
     beginDoorMotion(true);
-  } else if (emergencyActive) {
-    Serial.println("[door] emergency active, opening without 2FA");
+  } else if (emergencyActive || emergencyRelease) {
+    Serial.println("[door] emergency stop, opening without 2FA");
     beginDoorMotion(true);
   } else {
     Serial.println("[door] staying closed, 2FA not completed for this floor");
   }
+  emergencyRelease = false;
 
   resetRide();
   publishBoarding();
@@ -2243,6 +2312,12 @@ static void onHallCallButton(uint8_t slot) {
   uint8_t floor = HALL_CALL_FLOOR[slot];
   bool up = HALL_CALL_IS_UP[slot];
 
+  if (!cabinTrusted() && cabinOccupiedNow()) {
+    Serial.print("[hall] ignored, someone inside has not scanned: ");
+    Serial.println(HALL_CALL_LABEL[slot]);
+    return;
+  }
+
   if (up) {
     callUp[floor] = true;
   } else {
@@ -2319,6 +2394,12 @@ static void onButtonPressed(uint8_t index) {
 
   if (emergencyActive && index != BUTTON_EMERGENCY_INDEX) {
     Serial.print("[button] locked out, emergency active: ");
+    Serial.println(buttonName(index));
+    return;
+  }
+
+  if (ridePhase == RIDE_VACATE && index != BUTTON_EMERGENCY_INDEX) {
+    Serial.print("[button] ignored, waiting for the car to empty: ");
     Serial.println(buttonName(index));
     return;
   }
@@ -2487,8 +2568,74 @@ static void serviceRide(uint32_t now) {
   }
 }
 
+static void trackIdleClosed(uint32_t now) {
+  bool secured = state == STATE_IDLE && travelPhase == TRAVEL_NONE &&
+                 doorState == DOOR_CLOSED && !emergencyActive &&
+                 ridePhase != RIDE_VACATE && !cabinTrusted();
+  if (secured && !idleClosed) {
+    idleClosedSince = now;
+  }
+  idleClosed = secured;
+}
+
+static bool unscannedRiderConfirmed() {
+  return idleClosed && cabinOccupiedNow() &&
+         (int32_t)(cabinReportedAt - idleClosedSince) >= (int32_t)CABIN_CONFIRM_MS;
+}
+
+static void beginVacate() {
+  resetRide();
+  clearGrant();
+  clearAllCalls();
+  travelDirection = 0;
+  selectedFloorIndex = -1;
+  ridePhase = RIDE_VACATE;
+  vacateEmptying = false;
+  idleClosed = false;
+  lastInputAt = millis();
+  displayDirty = true;
+  Serial.println("[vacate] someone inside has not scanned, opening the door");
+  beginDoorMotion(true);
+  publishBoarding();
+  publishStatus();
+}
+
+static void serviceVacate(uint32_t now) {
+  if (!cabinReportFresh() || cabinOccupied) {
+    vacateEmptying = false;
+    return;
+  }
+  if (!vacateEmptying) {
+    vacateEmptying = true;
+    vacateEmptySince = now;
+    return;
+  }
+  if (now - vacateEmptySince < VACATE_CLEAR_MS) {
+    return;
+  }
+  Serial.println("[vacate] car is empty, closing the door");
+  resetRide();
+  lastInputAt = now;
+  displayDirty = true;
+  beginDoorMotion(false);
+  publishBoarding();
+  publishStatus();
+}
+
 static void serviceStateMachine() {
   uint32_t now = millis();
+
+  trackIdleClosed(now);
+
+  if (ridePhase == RIDE_VACATE) {
+    serviceVacate(now);
+    return;
+  }
+
+  if (unscannedRiderConfirmed()) {
+    beginVacate();
+    return;
+  }
 
   if (rideActive()) {
     serviceRide(now);

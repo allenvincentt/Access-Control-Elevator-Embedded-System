@@ -86,3 +86,7 @@ export function announceHoldExpired(): void {
 export function announceRideCleared(): void {
   speak('Occupancy verified. Travelling now.');
 }
+
+export function announceStepOut(): void {
+  speak('Please step out and do scan first.');
+}

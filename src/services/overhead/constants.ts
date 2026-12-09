@@ -21,6 +21,8 @@ export const OVERHEAD_COUNTING = {
   smoothWindow: 9,
   uniqueMinFrames: 5,
   stableFrames: 3,
+  occupiedFrames: 3,
+  emptyFrames: 5,
 } as const;
 
 export const OVERHEAD_CAMERA = {
@@ -30,6 +32,7 @@ export const OVERHEAD_CAMERA = {
   pictureSize: '1280x960',
   failureLimit: 6,
   reportRetryMs: 1200,
+  presenceHeartbeatMs: 1000,
 } as const;
 
 export type OverheadModelFailure =

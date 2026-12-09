@@ -26,8 +26,9 @@ import {
 } from "@/constants/themeColor";
 import { useRideNarration } from "@/hooks/useRideNarration";
 import { useRideSession } from "@/hooks/useRideSession";
+import { useStepOutNarration } from "@/hooks/useStepOutNarration";
 import { errorMessage } from "@/lib/errors";
-import { reportOccupancy } from "@/services/elevatorService";
+import { reportOccupancy, reportPresence } from "@/services/elevatorService";
 import {
   OVERHEAD_CAMERA,
   OVERHEAD_MODEL_FAILURES,
@@ -35,6 +36,7 @@ import {
 } from "@/services/overhead/constants";
 import {
   CountSmoother,
+  PresenceGate,
   StableCounter,
   UniqueCounter,
 } from "@/services/overhead/counter";
@@ -60,6 +62,7 @@ type Reading = {
   unique: number;
   fps: number;
   stable: boolean;
+  occupied: boolean | null;
   persons: TrackedPerson[];
   source: { width: number; height: number };
 };
@@ -95,6 +98,10 @@ export function HumanDetectionScreen({ onExit }: HumanDetectionScreenProps) {
   const smoother = useRef(new CountSmoother());
   const unique = useRef(new UniqueCounter());
   const steadiness = useRef(new StableCounter());
+  const presence = useRef(new PresenceGate());
+  const presenceSent = useRef<boolean | null>(null);
+  const presenceSentAt = useRef(0);
+  const presenceInFlight = useRef(false);
   const fpsRef = useRef(0);
   const lastFrameAt = useRef(0);
   const phaseRef = useRef<string>("idle");
@@ -111,13 +118,18 @@ export function HumanDetectionScreen({ onExit }: HumanDetectionScreenProps) {
   const [reading, setReading] = useState<Reading | null>(null);
   const [fault, setFault] = useState<string | null>(null);
 
+  const vacating = boarding?.phase === "vacate" && !linkFault;
+
   useRideNarration(boarding, true);
+  useStepOutNarration(vacating && appActive && reading?.occupied !== false);
 
   const resetCounting = useCallback(() => {
     tracker.current.reset();
     smoother.current.reset();
     unique.current.reset();
     steadiness.current.reset();
+    presence.current.reset();
+    presenceSent.current = null;
     fpsRef.current = 0;
     lastFrameAt.current = 0;
     reportedKey.current = null;
@@ -185,6 +197,24 @@ export function HumanDetectionScreen({ onExit }: HumanDetectionScreenProps) {
     }
   }, []);
 
+  const sendPresence = useCallback((occupied: boolean | null) => {
+    if (occupied === null || presenceInFlight.current) return;
+    const due =
+      Date.now() - presenceSentAt.current >=
+      OVERHEAD_CAMERA.presenceHeartbeatMs;
+    if (occupied === presenceSent.current && !due) return;
+    presenceInFlight.current = true;
+    presenceSent.current = occupied;
+    presenceSentAt.current = Date.now();
+    reportPresence(occupied)
+      .catch(() => {
+        presenceSent.current = null;
+      })
+      .finally(() => {
+        presenceInFlight.current = false;
+      });
+  }, []);
+
   const monitoring =
     cameraReady && appActive && landscape && model?.ready === true;
 
@@ -248,6 +278,7 @@ export function HumanDetectionScreen({ onExit }: HumanDetectionScreenProps) {
         const people = smoother.current.update(persons.length);
         unique.current.update(persons);
         const stable = steadiness.current.update(people);
+        const occupied = presence.current.update(result.detections.length);
 
         const now = Date.now();
         if (lastFrameAt.current > 0) {
@@ -262,11 +293,13 @@ export function HumanDetectionScreen({ onExit }: HumanDetectionScreenProps) {
           unique: unique.current.total,
           fps: fpsRef.current,
           stable,
+          occupied,
           persons,
           source: { width: frame.width, height: frame.height },
         });
 
         if (!counting) {
+          sendPresence(occupied);
           await wait(interval);
           continue;
         }
@@ -299,7 +332,7 @@ export function HumanDetectionScreen({ onExit }: HumanDetectionScreenProps) {
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [capture, monitoring, snackbar]);
+  }, [capture, monitoring, sendPresence, snackbar]);
 
   const counting = boarding?.phase === "counting";
   const expected = boarding?.expected ?? 0;
@@ -347,7 +380,11 @@ export function HumanDetectionScreen({ onExit }: HumanDetectionScreenProps) {
         step="Human detector"
         title={counting ? "Counting the car" : "Watching the car"}
         subtitle={
-          counting ? `Expecting ${expected}` : "Waiting for the door to close"
+          counting
+            ? `Expecting ${expected}`
+            : vacating
+              ? "Waiting for the car to empty"
+              : "Waiting for the door to close"
         }
         onExit={onExit}
         exitIcon="back"
@@ -516,6 +553,7 @@ function idleTitle(phase: string | undefined): string {
   if (phase === "boarding") return "Boarding";
   if (phase === "verifying") return "Checking faces";
   if (phase === "cleared") return "Cleared to travel";
+  if (phase === "vacate") return "Please step out";
   return "Standing by";
 }
 
@@ -528,6 +566,9 @@ function idleBody(phase: string | undefined, expected: number): string {
   }
   if (phase === "cleared") {
     return "The controller released the car. Counting stops until the next ride.";
+  }
+  if (phase === "vacate") {
+    return "Someone is inside without scanning. Outside buttons are paused until the car is empty.";
   }
   return "Waiting for a verified group to board at the lobby.";
 }
