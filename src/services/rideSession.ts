@@ -1,5 +1,6 @@
 import { getDeviceId } from '@/lib/deviceId';
 import { errorMessage } from '@/lib/errors';
+import { announceAccessDenied, announceAccessGranted } from '@/lib/speech';
 import {
   cancelElevatorSession,
   diagnoseLink,
@@ -68,6 +69,8 @@ let pollFailures = 0;
 let boardingFailures = 0;
 let settling = false;
 let overCounted = false;
+let lastDeniedSeq: number | null = null;
+let lastSelectedFloor: FloorKey | null | undefined;
 
 function emit(patch: Partial<RideState>) {
   state = { ...state, ...patch };
@@ -153,11 +156,27 @@ async function settle(result: RideResult, floor: FloorKey | null) {
 }
 
 async function pollStatus() {
+  if (state.riders.length === 0) {
+    lastDeniedSeq = null;
+    lastSelectedFloor = undefined;
+  }
   if (statusInFlight || state.riders.length === 0) return;
   statusInFlight = true;
   try {
     const status = await readElevatorStatus();
     pollFailures = 0;
+
+    if (lastDeniedSeq !== null && status.deniedSeq !== lastDeniedSeq) {
+      announceAccessDenied();
+    } else if (
+      lastSelectedFloor === null &&
+      status.selectedFloor !== null &&
+      status.sessionResult === 'none'
+    ) {
+      announceAccessGranted();
+    }
+    lastDeniedSeq = status.deniedSeq;
+    lastSelectedFloor = status.selectedFloor;
 
     if (status.sessionResult === 'arrived') {
       await settle('arrived', status.selectedFloor);

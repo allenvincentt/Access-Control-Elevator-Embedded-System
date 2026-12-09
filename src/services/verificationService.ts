@@ -1,3 +1,4 @@
+import { MANDATORY_FLOOR, withMandatoryFloor } from '@/constants/floors';
 import { AppError, toAppError } from '@/lib/errors';
 import { supabase } from '@/lib/supabase';
 import type {
@@ -128,14 +129,16 @@ export async function readBarcodeFloors(
 ): Promise<BarcodeFloorsResult> {
   const { data, error } = await supabase.rpc('barcode_session_floors', {
     p_session_token: sessionToken,
-    p_required_floor: requiredFloor,
+    p_required_floor: requiredFloor === MANDATORY_FLOOR ? null : requiredFloor,
     p_device_id: deviceId,
   });
 
   if (error) throw toAppError(error, 'The badge floors could not be read.');
   if (!data) throw new AppError('NO_RESULT', 'The badge floors could not be read.');
 
-  return data as unknown as BarcodeFloorsResult;
+  const result = data as unknown as BarcodeFloorsResult;
+  if (!result.ok) return result;
+  return { ...result, authorized_floors: withMandatoryFloor(result.authorized_floors) };
 }
 
 export async function cancelVerificationSession(sessionToken: string | null): Promise<void> {
