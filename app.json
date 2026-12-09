@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Elevator System",
+    "name": "Monji",
     "slug": "elevator-system-mobile-app",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -11,7 +11,7 @@
     "ios": {
       "supportsTablet": true,
       "infoPlist": {
-        "NSBluetoothAlwaysUsageDescription": "Elevator System uses Bluetooth to unlock the elevator door at the lobby terminal."
+        "NSBluetoothAlwaysUsageDescription": "Monji uses Bluetooth to unlock the elevator door at the lobby terminal."
       }
     },
     "android": {
@@ -43,7 +43,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Elevator System uses the camera to scan your access barcode and verify your face at the elevator lobby."
+          "cameraPermission": "Monji uses the camera to scan your access barcode and verify your face at the elevator lobby."
         }
       ],
       "expo-secure-store",

@@ -1,3 +1,4 @@
+import type { Metadata } from "expo-router/server";
 import { useCallback, useState, type ReactNode } from "react";
 import {
   StyleSheet,
@@ -9,6 +10,7 @@ import {
   type ViewStyle,
 } from "react-native";
 
+import { pageTitle } from "@/constants/app";
 import { ScrollReveal } from "@/components/common/animations";
 import { Screen } from "@/components/layout/Screen";
 import { ScreenHeader } from "@/components/layout/ScreenHeader";
@@ -81,6 +83,14 @@ function formatDate(iso: string | undefined) {
   });
 }
 
+export function generateMetadata(): Metadata {
+  return { title: pageTitle("Me") };
+}
+
+function layoutTier(width: number) {
+  return width >= DESKTOP_WIDTH ? 2 : width >= TABLET_WIDTH ? 1 : 0;
+}
+
 export function MeScreen() {
   const { profile, signOut } = useAuth();
   const [confirmOut, setConfirmOut] = useState(false);
@@ -89,7 +99,9 @@ export function MeScreen() {
 
   const handleLayout = useCallback((event: LayoutChangeEvent) => {
     const next = Math.round(event.nativeEvent.layout.width);
-    setMeasured((current) => (current === next ? current : next));
+    setMeasured((current) =>
+      current > 0 && layoutTier(current) === layoutTier(next) ? current : next,
+    );
   }, []);
 
   if (!profile) return null;
@@ -258,7 +270,7 @@ export function MeScreen() {
         }}
         tone="warning"
         icon="logout"
-        title="Log out of Elevator System?"
+        title="Log out of Monji?"
         message="You’ll need your email and password to sign back in."
         confirmLabel="Log out"
       />

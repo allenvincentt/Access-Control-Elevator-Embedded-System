@@ -111,6 +111,7 @@ export const fontFamily = {
   semibold: 'PlusJakartaSans_600SemiBold',
   bold: 'PlusJakartaSans_700Bold',
   extrabold: 'PlusJakartaSans_800ExtraBold',
+  wordmark: 'Inter_700Bold',
 } as const;
 
 const MEDIUM = { fontFamily: fontFamily.medium, fontWeight: '500' } as const;

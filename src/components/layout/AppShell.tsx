@@ -1,12 +1,13 @@
 import { memo, useCallback, useDeferredValue, useState } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 
+import { PageTitle } from '@/components/common/PageTitle';
 import { useSnackbar } from '@/components/common/Snackbar';
 import { HintRow } from '@/components/HintRow';
 import { Screen } from '@/components/layout/Screen';
 import { SideBar } from '@/components/layout/SideBar';
 import { GeneralButton } from '@/components/ui/buttons/GeneralButton';
-import type { AdminSection } from '@/constants/adminNav';
+import { adminNavFlat, type AdminSection } from '@/constants/adminNav';
 import { layout, palette, spacing } from '@/constants/themeColor';
 import { useAuth } from '@/hooks/useAuth';
 import { BlurTargetSurface } from '@/hooks/useBlurTarget';
@@ -203,6 +204,7 @@ export function AppShell() {
   if (!isAdmin) {
     return (
       <Screen scroll={false} contentStyle={styles.fallback}>
+        <PageTitle page="No Access" />
         <HintRow tone="danger" title="No admin access">
           This account is not an administrator. Ask facilities to update your role, then sign in
           again.
@@ -220,30 +222,35 @@ export function AppShell() {
 
   if (enrollment) {
     return (
-      <FaceEnrollmentScreen
-        personName={
-          enrollment.kind === 'create' ? enrollment.draft.fullName : enrollment.member.full_name
-        }
-        submitting={submitting}
-        onComplete={({ samples }) => void handleEnrollmentComplete(samples)}
-        onCancel={() => {
-          if (submitting) return;
-          setEnrollment(null);
-          snackbar.show(
-            enrollment.kind === 'create'
-              ? 'Face capture cancelled — the staff member was not created.'
-              : 'Face re-registration cancelled.',
-            { variant: 'info' },
-          );
-        }}
-      />
+      <>
+        <PageTitle page="Face Registration" />
+        <FaceEnrollmentScreen
+          personName={
+            enrollment.kind === 'create' ? enrollment.draft.fullName : enrollment.member.full_name
+          }
+          submitting={submitting}
+          onComplete={({ samples }) => void handleEnrollmentComplete(samples)}
+          onCancel={() => {
+            if (submitting) return;
+            setEnrollment(null);
+            snackbar.show(
+              enrollment.kind === 'create'
+                ? 'Face capture cancelled — the staff member was not created.'
+                : 'Face re-registration cancelled.',
+              { variant: 'info' },
+            );
+          }}
+        />
+      </>
     );
   }
 
+  const pageLabel = adminNavFlat.find((item) => item.section === tab)?.label ?? 'Home';
   const editingMember = staffModal?.mode === 'edit' ? staffModal.member : undefined;
 
   return (
     <View style={[styles.root, compact ? styles.rootCompact : styles.rootWide]}>
+      <PageTitle page={pageLabel} />
       <SideBar
         activeSection={tab}
         onNavigate={setTab}

@@ -1,10 +1,13 @@
+import type { Metadata } from 'expo-router/server';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { SignInScreen } from '@/app/auth/SignInScreen';
+import { PageTitle } from '@/components/common/PageTitle';
 import { HintRow } from '@/components/HintRow';
 import { AppShell } from '@/components/layout/AppShell';
 import { Screen } from '@/components/layout/Screen';
 import { Icon } from '@/components/ui/Icon';
+import { pageTitle } from '@/constants/app';
 import { colors, radius, spacing, typography } from '@/constants/themeColor';
 import { useAuth } from '@/hooks/useAuth';
 import { IS_SUPABASE_CONFIGURED, SUPABASE_CONFIG_ERROR } from '@/lib/env';
@@ -12,6 +15,7 @@ import { IS_SUPABASE_CONFIGURED, SUPABASE_CONFIG_ERROR } from '@/lib/env';
 function ConfigurationScreen() {
   return (
     <Screen scroll={false} bottomClearance={false} contentStyle={styles.centred}>
+      <PageTitle page="Setup Required" />
       <View style={styles.iconWrap}>
         <Icon name="settings" size={32} color={colors.primary} />
       </View>
@@ -26,6 +30,10 @@ function ConfigurationScreen() {
   );
 }
 
+export function generateMetadata(): Metadata {
+  return { title: pageTitle('Sign In') };
+}
+
 export default function Index() {
   const { isAuthenticated } = useAuth();
 
@@ -33,7 +41,14 @@ export default function Index() {
     return <ConfigurationScreen />;
   }
 
-  return isAuthenticated ? <AppShell /> : <SignInScreen />;
+  return isAuthenticated ? (
+    <AppShell />
+  ) : (
+    <>
+      <PageTitle page="Sign In" />
+      <SignInScreen />
+    </>
+  );
 }
 
 const styles = StyleSheet.create({

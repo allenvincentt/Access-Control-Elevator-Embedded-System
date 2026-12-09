@@ -374,7 +374,7 @@ export function HumanDetectionScreen({ onExit }: HumanDetectionScreenProps) {
     <CameraPermissionGate
       icon="camera"
       title="Camera access needed"
-      reason="Elevator System needs the camera to count the people inside the car before it moves."
+      reason="Monji needs the camera to count the people inside the car before it moves."
     >
       <ScannerScaffold
         step="Human detector"

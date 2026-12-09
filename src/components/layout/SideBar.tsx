@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Animated,
   Pressable,
@@ -8,8 +8,8 @@ import {
   useWindowDimensions,
   View,
   type LayoutChangeEvent,
+  type ViewStyle,
 } from 'react-native';
-import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -22,19 +22,24 @@ import {
 } from '@/components/GlassPanel';
 import { BubbleButton, BubbleButtonGhostMetrics } from '@/components/ui/buttons/BubbleButton';
 import { Icon } from '@/components/ui/Icon';
+import { MonjiMark, MONJI_MARK_RATIO } from '@/components/ui/MonjiMark';
 import {
   adminNavFlat,
   adminNavigation,
   type AdminNavItem,
   type AdminSection,
 } from '@/constants/adminNav';
+import { APP_NAME } from '@/constants/app';
+import {
+  collapseFade,
+  collapseRootStyle,
+  collapseTween,
+  usesCssTween,
+} from '@/components/layout/sidebarTween';
 import { GlassMotion } from '@/constants/glassTheme';
 import { colors, fontFamily, layout, radius } from '@/constants/themeColor';
 
-const BRAND_TILE = require('@/assets/brand/mascot-splash-tile-1024.png');
-
 type ItemLocalLayout = { x: number; y: number; width: number; height: number };
-type GroupOffset = { x: number; y: number };
 
 export const SIDEBAR_WIDTH_EXPANDED = 248;
 export const SIDEBAR_WIDTH_COLLAPSED = 84;
@@ -43,7 +48,15 @@ export const SIDEBAR_MARGIN = 16;
 const SHELL_PADDING_EXPANDED = 14;
 const SHELL_PADDING_COLLAPSED = 10;
 const SHELL_PADDING_VERTICAL = 18;
-const BRAND_MARK_SIZE = 28;
+const BRAND_MARK_WIDTH_EXPANDED = 62;
+const BRAND_MARK_WIDTH_COLLAPSED = 40;
+const BRAND_ROW_HEIGHT = 44;
+const BRAND_NAME_WIDTH =
+  SIDEBAR_WIDTH_EXPANDED -
+  SHELL_PADDING_EXPANDED * 2 -
+  BubbleButtonGhostMetrics.paddingHorizontal * 2 -
+  BRAND_MARK_WIDTH_EXPANDED -
+  BubbleButtonGhostMetrics.gap;
 
 const PILL_RADIUS = 30;
 const PILL_PADDING_VERTICAL = 10;
@@ -51,6 +64,31 @@ const PILL_GAP = 12;
 const GROUP_GAP_EXPANDED = 14;
 const GROUP_LABEL_HEIGHT = 20;
 const SCROLL_BLEED = 8;
+
+type NavSpot = { expanded: number; collapsed: number };
+
+const NAV_GROUP_TOP: Record<string, NavSpot> = {};
+const NAV_ITEM_TOP = {} as Record<AdminSection, NavSpot>;
+
+{
+  const row = BubbleButtonGhostMetrics.height + BubbleButtonGhostMetrics.spacing;
+  const top: NavSpot = { expanded: 0, collapsed: 0 };
+  for (const group of adminNavigation) {
+    NAV_GROUP_TOP[group.label] = { ...top };
+    group.items.forEach((item, index) => {
+      NAV_ITEM_TOP[item.section] = {
+        expanded: top.expanded + GROUP_LABEL_HEIGHT + index * row,
+        collapsed: top.collapsed + PILL_PADDING_VERTICAL + index * row,
+      };
+    });
+    top.expanded += GROUP_LABEL_HEIGHT + group.items.length * row + GROUP_GAP_EXPANDED;
+    top.collapsed +=
+      PILL_PADDING_VERTICAL * 2 -
+      BubbleButtonGhostMetrics.spacing +
+      group.items.length * row +
+      PILL_GAP;
+  }
+}
 
 const NAV_ICON_CENTER_SHIFT = Math.max(
   (SIDEBAR_WIDTH_COLLAPSED -
@@ -105,97 +143,29 @@ export function SideBar({
   const railInteraction = useGlassInteraction({ shimmerOnPress: false });
 
   const navLens = useGlassLens('y');
-  const [groupsOrigin, setGroupsOrigin] = useState<GroupOffset | null>(null);
-  const [groupLayouts, setGroupLayouts] = useState<Record<string, GroupOffset>>({});
-  const [navItemLayouts, setNavItemLayouts] = useState<
-    Partial<Record<AdminSection, ItemLocalLayout>>
-  >({});
   const previousActiveSection = useRef<AdminSection | null>(null);
 
-  const sectionGroupLabel = useMemo(() => {
-    const map: Partial<Record<AdminSection, string>> = {};
-    for (const group of adminNavigation) {
-      for (const item of group.items) {
-        map[item.section] = group.label;
-      }
-    }
-    return map;
-  }, []);
-
-  const groupOffsets = useMemo(() => {
-    const map: Record<string, GroupOffset> = {};
-    if (!groupsOrigin) {
-      return map;
-    }
-    for (const [label, offset] of Object.entries(groupLayouts)) {
-      map[label] = { x: groupsOrigin.x + offset.x, y: groupsOrigin.y + offset.y };
-    }
-    return map;
-  }, [groupsOrigin, groupLayouts]);
-
-  const registerGroupsOrigin = useCallback((event: LayoutChangeEvent) => {
-    const { x, y } = event.nativeEvent.layout;
-    setGroupsOrigin((current) => (current && current.x === x && current.y === y ? current : { x, y }));
-  }, []);
-
-  const registerGroupLayout = useCallback((label: string, event: LayoutChangeEvent) => {
-    const { x, y } = event.nativeEvent.layout;
-    setGroupLayouts((current) => {
-      const previous = current[label];
-      if (previous && previous.x === x && previous.y === y) {
-        return current;
-      }
-      return { ...current, [label]: { x, y } };
-    });
-  }, []);
-
-  const registerNavItemLayout = useCallback(
-    (section: AdminSection, event: LayoutChangeEvent) => {
-      const { x, y, width: itemWidth, height } = event.nativeEvent.layout;
-      setNavItemLayouts((current) => {
-        const previous = current[section];
-        if (
-          previous &&
-          previous.x === x &&
-          previous.y === y &&
-          previous.width === itemWidth &&
-          previous.height === height
-        ) {
-          return current;
-        }
-        return { ...current, [section]: { x, y, width: itemWidth, height } };
-      });
-    },
-    [],
-  );
-
-  useEffect(() => {
-    const groupLabel = sectionGroupLabel[activeSection];
-    const itemLayout = navItemLayouts[activeSection];
-    if (!groupLabel || !itemLayout) {
-      return;
-    }
-    const group = groupOffsets[groupLabel];
-    if (!group) {
-      return;
-    }
-
+  useLayoutEffect(() => {
+    const spot = NAV_ITEM_TOP[activeSection];
     const target: GlassLensTarget = {
-      x: group.x + itemLayout.x,
-      y: group.y + itemLayout.y,
-      width: Math.max(itemLayout.width, 24),
-      height: Math.max(itemLayout.height, 30),
+      x: 0,
+      y: collapsed ? spot.collapsed : spot.expanded,
+      width: SIDEBAR_WIDTH_EXPANDED - SHELL_PADDING_EXPANDED * 2,
+      height: BubbleButtonGhostMetrics.height,
     };
 
     if (previousActiveSection.current !== activeSection) {
       previousActiveSection.current = activeSection;
       navLens.moveTo(target);
     } else {
-      navLens.resize(target);
+      navLens.snapTo(target);
     }
-  }, [activeSection, sectionGroupLabel, navItemLayouts, groupOffsets, navLens]);
+  }, [activeSection, collapsed, navLens]);
 
   useEffect(() => {
+    if (usesCssTween) {
+      return;
+    }
     Animated.timing(collapseProgress, {
       toValue: collapsed ? 1 : 0,
       duration: GlassMotion.morph.duration,
@@ -299,66 +269,50 @@ export function SideBar({
     );
   }
 
-  const panelWidth = collapseProgress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [SIDEBAR_WIDTH_EXPANDED, SIDEBAR_WIDTH_COLLAPSED],
+  const tween = (expanded: number, shrunk: number, unit: 'px' | '' = 'px') =>
+    collapseTween(collapseProgress, expanded, shrunk, unit);
+
+  const panelWidth = tween(SIDEBAR_WIDTH_EXPANDED, SIDEBAR_WIDTH_COLLAPSED);
+  const navItemWidth = tween(
+    SIDEBAR_WIDTH_EXPANDED - SHELL_PADDING_EXPANDED * 2,
+    SIDEBAR_WIDTH_COLLAPSED - SHELL_PADDING_COLLAPSED * 2,
+  );
+  const navLensStyle = { width: navItemWidth } as unknown as ViewStyle;
+  const segmentPaddingHorizontal = tween(SHELL_PADDING_EXPANDED, SHELL_PADDING_COLLAPSED);
+  const navSpot = NAV_ITEM_TOP[activeSection];
+  const navLensBase = collapsed ? navSpot.collapsed : navSpot.expanded;
+  const navLensOrigin = (group?: NavSpot) => ({
+    left: segmentPaddingHorizontal,
+    top: tween(
+      navSpot.expanded - navLensBase - (group?.expanded ?? 0),
+      navSpot.collapsed - navLensBase - (group?.collapsed ?? 0),
+    ),
   });
-  const labelOpacity = collapseProgress.interpolate({
-    inputRange: [0, 0.6, 1],
-    outputRange: [1, 0, 0],
-  });
-  const groupLabelHeight = collapseProgress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [GROUP_LABEL_HEIGHT, 0],
-  });
-  const iconShift = collapseProgress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, NAV_ICON_CENTER_SHIFT],
-  });
-  const shellRadius = collapseProgress.interpolate({ inputRange: [0, 1], outputRange: [32, 40] });
-  const shellPresence = collapseProgress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [1, 0],
-  });
-  const shellShadowOpacity = collapseProgress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0.1, 0],
-  });
-  const pillPresence = collapseProgress;
-  const segmentPaddingHorizontal = collapseProgress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [SHELL_PADDING_EXPANDED, SHELL_PADDING_COLLAPSED],
-  });
-  const segmentPaddingVertical = collapseProgress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, PILL_PADDING_VERTICAL],
-  });
-  const shellPaddingVertical = collapseProgress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [SHELL_PADDING_VERTICAL, 0],
-  });
-  const segmentItemSpacing = collapseProgress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, BubbleButtonGhostMetrics.spacing],
-  });
-  const railGap = collapseProgress.interpolate({ inputRange: [0, 1], outputRange: [4, PILL_GAP] });
-  const groupGap = collapseProgress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [GROUP_GAP_EXPANDED, PILL_GAP],
-  });
-  const brandPaddingBottom = collapseProgress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [16, 0],
-  });
-  const footerPaddingTop = collapseProgress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [10, 0],
-  });
+  const labelOpacity = collapseFade(collapseProgress, 0.6);
+  const groupLabelHeight = tween(GROUP_LABEL_HEIGHT, 0);
+  const iconShift = tween(0, NAV_ICON_CENTER_SHIFT);
+  const shellRadius = tween(32, 40);
+  const shellPresence = tween(1, 0, '');
+  const pillPresence = tween(0, 1, '');
+  const segmentPaddingVertical = tween(0, PILL_PADDING_VERTICAL);
+  const shellPaddingVertical = tween(SHELL_PADDING_VERTICAL, 0);
+  const railGap = tween(4, PILL_GAP);
+  const groupGap = tween(GROUP_GAP_EXPANDED, PILL_GAP);
+  const brandMarkWidth = tween(BRAND_MARK_WIDTH_EXPANDED, BRAND_MARK_WIDTH_COLLAPSED);
+  const brandMarkHeight = tween(
+    BRAND_MARK_WIDTH_EXPANDED * MONJI_MARK_RATIO,
+    BRAND_MARK_WIDTH_COLLAPSED * MONJI_MARK_RATIO,
+  );
+  const brandPaddingBottom = tween(16, 0);
+  const footerPaddingTop = tween(10, 0);
+  const shellShadow = usesCssTween
+    ? null
+    : [BRAND_SHADOW, { shadowOpacity: tween(0.1, 0) }];
 
   const segmentStyle = {
     paddingHorizontal: segmentPaddingHorizontal,
     paddingTop: segmentPaddingVertical,
-    paddingBottom: Animated.subtract(segmentPaddingVertical, segmentItemSpacing),
+    paddingBottom: tween(0, PILL_PADDING_VERTICAL - BubbleButtonGhostMetrics.spacing),
   };
   const brandSegmentStyle = {
     paddingHorizontal: segmentPaddingHorizontal,
@@ -369,6 +323,7 @@ export function SideBar({
     <Animated.View
       style={[
         styles.desktopRail,
+        collapseRootStyle(collapsed),
         {
           marginTop: safeAreaTop + SIDEBAR_MARGIN,
           marginBottom: safeAreaBottom + SIDEBAR_MARGIN,
@@ -383,14 +338,11 @@ export function SideBar({
         backgroundHint={colors.background}
         reflection
         sheen
+        blurEnabled={!usesCssTween}
         presence={shellPresence}
         interaction={shellInteraction}
         reflectionStyle={styles.shellReflection}
-        style={[
-          styles.desktopShell,
-          BRAND_SHADOW,
-          { borderRadius: shellRadius, shadowOpacity: shellShadowOpacity },
-        ]}>
+        style={[styles.desktopShell, shellShadow, { borderRadius: shellRadius }]}>
         <Animated.View
           pointerEvents="none"
           style={[styles.desktopShellEdge, { borderRadius: shellRadius, opacity: shellPresence }]}
@@ -399,23 +351,18 @@ export function SideBar({
 
       <SegmentPill presence={pillPresence} interaction={shellInteraction} style={brandSegmentStyle}>
         <Animated.View style={[styles.brandRow, { paddingBottom: brandPaddingBottom }]}>
-          <Animated.View style={[styles.brandMark, { transform: [{ translateX: iconShift }] }]}>
-            <Image
-              source={BRAND_TILE}
-              style={styles.brandImage}
-              contentFit="contain"
-              accessibilityIgnoresInvertColors
-            />
-          </Animated.View>
+          <View style={styles.brandMark}>
+            <Animated.View style={{ width: brandMarkWidth, height: brandMarkHeight }}>
+              <MonjiMark />
+            </Animated.View>
+          </View>
           <Animated.View style={[styles.brandText, { opacity: labelOpacity }]} pointerEvents="none">
-            <Text style={styles.brandName} numberOfLines={1}>
-              Elevator System
-            </Text>
+            <View style={styles.brandNameSlot}>
+              <Text style={styles.brandName} numberOfLines={1}>
+                {APP_NAME}
+              </Text>
+            </View>
           </Animated.View>
-          <Animated.View
-            pointerEvents="none"
-            style={[styles.brandDivider, { opacity: shellPresence }]}
-          />
         </Animated.View>
       </SegmentPill>
 
@@ -423,68 +370,65 @@ export function SideBar({
         style={styles.nav}
         contentContainerStyle={styles.navContent}
         showsVerticalScrollIndicator={false}>
-        <Animated.View pointerEvents="none" style={[styles.lensLayer, { opacity: shellPresence }]}>
-          <GlassLensView
-            lens={navLens}
-            radius={radius.md}
-            tint={colors.primaryTint}
-            backgroundHint={colors.background}
-          />
-        </Animated.View>
-
         <View style={styles.navSpacer} />
 
-        <Animated.View style={[styles.groups, { gap: groupGap }]} onLayout={registerGroupsOrigin}>
-          {adminNavigation.map((group) => {
-            const offset = groupOffsets[group.label];
-            return (
-              <SegmentPill
-                key={group.label}
-                presence={pillPresence}
-                interaction={shellInteraction}
-                style={segmentStyle}
-                onLayout={(event) => registerGroupLayout(group.label, event)}>
+        <Animated.View style={[styles.groups, { gap: groupGap }]}>
+          <Animated.View
+            pointerEvents="none"
+            style={[styles.pillLensOrigin, navLensOrigin(), { opacity: shellPresence }]}>
+            <GlassLensView
+              lens={navLens}
+              style={navLensStyle}
+              radius={radius.md}
+              tint={colors.primaryTint}
+              backgroundHint={colors.background}
+            />
+          </Animated.View>
+          {adminNavigation.map((group) => (
+            <SegmentPill
+              key={group.label}
+              presence={pillPresence}
+              interaction={shellInteraction}
+              style={segmentStyle}>
+              <Animated.View
+                pointerEvents="none"
+                style={[styles.pillLensClip, { opacity: pillPresence }]}>
                 <Animated.View
-                  pointerEvents="none"
-                  style={[styles.pillLensClip, { opacity: pillPresence }]}>
-                  {offset ? (
-                    <View style={[styles.pillLensOrigin, { left: -offset.x, top: -offset.y }]}>
-                      <GlassLensView
-                        lens={navLens}
-                        radius={radius.md}
-                        tint={colors.primaryTint}
-                        backgroundHint={colors.background}
-                      />
-                    </View>
-                  ) : null}
-                </Animated.View>
-                <Animated.Text
-                  style={[styles.groupLabel, { opacity: labelOpacity, height: groupLabelHeight }]}
-                  numberOfLines={1}
-                  pointerEvents="none">
-                  {group.label.toUpperCase()}
-                </Animated.Text>
-                {group.items.map((item) => (
-                  <BubbleButton
-                    key={item.section}
-                    variant="ghost"
-                    icon={item.icon}
-                    label={item.label}
-                    active={activeSection === item.section}
-                    activeSkin={false}
-                    labelOpacity={labelOpacity}
-                    iconOffsetX={iconShift}
+                  style={[styles.pillLensOrigin, navLensOrigin(NAV_GROUP_TOP[group.label])]}>
+                  <GlassLensView
+                    lens={navLens}
+                    style={navLensStyle}
+                    radius={radius.md}
+                    tint={colors.primaryTint}
                     backgroundHint={colors.background}
-                    accessibilityLabel={item.label}
-                    accessibilityState={{ selected: activeSection === item.section }}
-                    style={styles.navItem}
-                    onLayout={(event) => registerNavItemLayout(item.section, event)}
-                    onPress={() => onNavigate(item.section)}
                   />
-                ))}
-              </SegmentPill>
-            );
-          })}
+                </Animated.View>
+              </Animated.View>
+              <Animated.Text
+                style={[styles.groupLabel, { opacity: labelOpacity, height: groupLabelHeight }]}
+                numberOfLines={1}
+                pointerEvents="none">
+                {group.label.toUpperCase()}
+              </Animated.Text>
+              {group.items.map((item) => (
+                <BubbleButton
+                  key={item.section}
+                  variant="ghost"
+                  icon={item.icon}
+                  label={item.label}
+                  active={activeSection === item.section}
+                  activeSkin={false}
+                  labelOpacity={labelOpacity}
+                  iconOffsetX={iconShift}
+                  backgroundHint={colors.background}
+                  accessibilityLabel={item.label}
+                  accessibilityState={{ selected: activeSection === item.section }}
+                  style={styles.navItem}
+                  onPress={() => onNavigate(item.section)}
+                />
+              ))}
+            </SegmentPill>
+          ))}
         </Animated.View>
 
         <View style={styles.navSpacer} />
@@ -532,24 +476,21 @@ function SegmentPill({
   presence,
   interaction,
   style,
-  onLayout,
 }: {
   children: ReactNode;
-  presence: Animated.Value | Animated.AnimatedInterpolation<number>;
+  presence: Animated.AnimatedInterpolation<number>;
   interaction: ReturnType<typeof useGlassInteraction>;
   style: object;
-  onLayout?: (event: LayoutChangeEvent) => void;
 }) {
   return (
     <GlassPanel
       variant="floating"
       backgroundHint={colors.background}
       reflection
-      sheen
+      blurEnabled={!usesCssTween}
       presence={presence}
       interaction={interaction}
       reflectionStyle={styles.pillReflection}
-      onLayout={onLayout}
       style={[styles.pill, style]}>
       <Animated.View pointerEvents="none" style={[styles.pillEdge, { opacity: presence }]} />
       {children}
@@ -672,32 +613,25 @@ const styles = StyleSheet.create({
     gap: BubbleButtonGhostMetrics.gap,
     paddingHorizontal: BubbleButtonGhostMetrics.paddingHorizontal,
   },
-  brandDivider: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.55)',
-  },
   brandMark: {
-    width: BubbleButtonGhostMetrics.iconSlot,
-    height: 34,
-    alignItems: 'center',
+    height: BRAND_ROW_HEIGHT,
     justifyContent: 'center',
   },
   brandText: {
     flex: 1,
+    minWidth: 0,
+    overflow: 'hidden',
+  },
+  brandNameSlot: {
+    width: BRAND_NAME_WIDTH,
   },
   brandName: {
     color: colors.text,
-    fontFamily: fontFamily.bold,
-    fontWeight: '700',
-    fontSize: 15,
-  },
-  brandImage: {
-    width: BRAND_MARK_SIZE,
-    height: BRAND_MARK_SIZE,
+    fontFamily: fontFamily.wordmark,
+    fontWeight: 'normal',
+    fontSize: 28,
+    lineHeight: 36,
+    letterSpacing: -1.1,
   },
   nav: {
     flex: 1,
@@ -709,9 +643,6 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     paddingHorizontal: SIDEBAR_MARGIN,
     paddingVertical: SCROLL_BLEED,
-  },
-  lensLayer: {
-    ...StyleSheet.absoluteFill,
   },
   navSpacer: {
     flexGrow: 1,

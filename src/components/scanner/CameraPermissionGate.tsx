@@ -54,7 +54,7 @@ export function CameraPermissionGate({
       {blocked ? (
         <>
           <HintRow tone="warning" title="Camera access is turned off" style={styles.hint}>
-            Enable the camera for Elevator System in your device settings, then come back.
+            Enable the camera for Monji in your device settings, then come back.
           </HintRow>
           <GeneralButton
             label="Open settings"

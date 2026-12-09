@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
   type ReactNode,
 } from 'react';
 import {
@@ -50,6 +51,7 @@ const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 const BASE_BACKGROUND = colors.background;
 
 type GlassRadius = ViewStyle['borderRadius'];
+type GlassAnimatedStyle = ComponentProps<typeof Animated.View>['style'];
 type GlassAnimatedNumber = number | Animated.Value | Animated.AnimatedInterpolation<number>;
 
 type GlassEnvironmentValue = {
@@ -244,6 +246,7 @@ export type GlassLensController = {
   ready: Animated.Value;
   moveTo: (target: GlassLensTarget | null) => void;
   resize: (target: GlassLensTarget | null) => void;
+  snapTo: (target: GlassLensTarget | null) => void;
 };
 
 function sameTarget(a: GlassLensTarget | null, b: GlassLensTarget | null) {
@@ -420,9 +423,32 @@ export function useGlassLens(axis: 'x' | 'y' = 'x'): GlassLensController {
     [x, y, rawWidth, rawHeight, moveTo],
   );
 
+  const snapTo = useCallback(
+    (target: GlassLensTarget | null) => {
+      if (!target || target.width <= 0 || target.height <= 0) {
+        return;
+      }
+      if (sameTarget(settled.current, target)) {
+        return;
+      }
+      if (!settled.current) {
+        moveTo(target);
+        return;
+      }
+
+      settled.current = target;
+      travel.setValue(0);
+      x.setValue(target.x);
+      y.setValue(target.y);
+      rawWidth.setValue(target.width);
+      rawHeight.setValue(target.height);
+    },
+    [x, y, rawWidth, rawHeight, travel, moveTo],
+  );
+
   return useMemo(
-    () => ({ left, top, width, height, centerX, centerY, bell, ready, moveTo, resize }),
-    [left, top, width, height, centerX, centerY, bell, ready, moveTo, resize],
+    () => ({ left, top, width, height, centerX, centerY, bell, ready, moveTo, resize, snapTo }),
+    [left, top, width, height, centerX, centerY, bell, ready, moveTo, resize, snapTo],
   );
 }
 
@@ -840,7 +866,7 @@ type GlassMaterialProps = {
   sheen?: boolean;
   bordered?: boolean;
   wash?: boolean;
-  style?: StyleProp<ViewStyle>;
+  style?: GlassAnimatedStyle;
 };
 
 export function GlassMaterial({
@@ -859,7 +885,6 @@ export function GlassMaterial({
   const toneValue = useToneValue(toneProgress);
   const material = GlassMaterials[variant];
   const blurTarget = useBlurTarget();
-  const [width, setWidth] = useState(0);
 
   const cornerRadius = radius ?? material.radius;
   const sweeps = sheen && Boolean(interaction);
@@ -898,17 +923,9 @@ export function GlassMaterial({
     outputRange: [material.light.bounce, material.dark.bounce],
   });
 
-  const handleLayout = useCallback(
-    (event: LayoutChangeEvent) => {
-      setWidth(event.nativeEvent.layout.width);
-    },
-    [setWidth],
-  );
-
   return (
     <Animated.View
       pointerEvents="none"
-      onLayout={sweeps ? handleLayout : undefined}
       style={[
         glassStyles.material,
         {
@@ -955,7 +972,7 @@ export function GlassMaterial({
         />
       )}
       <Animated.View style={[glassStyles.rim, { borderRadius: cornerRadius, borderColor: rimColor }]} />
-      {sweeps && width > 0 && (
+      {sweeps && (
         <Animated.View
           style={[
             glassStyles.sheen,
@@ -965,11 +982,15 @@ export function GlassMaterial({
                 inputRange: [0, 0.15, 0.85, 1],
                 outputRange: [0, 0.9, 0.9, 0],
               }),
+              left: interaction!.shimmer.interpolate({
+                inputRange: [0, 1],
+                outputRange: ['0%', '100%'],
+              }),
               transform: [
                 {
                   translateX: interaction!.shimmer.interpolate({
                     inputRange: [0, 1],
-                    outputRange: [-140, width + 20],
+                    outputRange: [-140, 20],
                   }),
                 },
                 { rotate: '14deg' },
@@ -985,7 +1006,7 @@ export function GlassMaterial({
 type GlassPanelProps = {
   children?: ReactNode;
   variant?: GlassVariant;
-  style?: StyleProp<ViewStyle>;
+  style?: GlassAnimatedStyle;
   reflection?: boolean;
   reflectionStyle?: StyleProp<ViewStyle>;
   materialStyle?: StyleProp<ViewStyle>;
@@ -1026,8 +1047,11 @@ export function GlassPanel({
   const { toneProgress } = useGlassEnvironment(backgroundHint);
   const toneValue = useToneValue(toneProgress);
   const material = GlassMaterials[variant];
-  const flattened = StyleSheet.flatten(style) as ViewStyle | undefined;
+  const flattened = StyleSheet.flatten(style as StyleProp<ViewStyle>);
   const cornerRadius = flattened?.borderRadius ?? material.radius;
+
+  const cssPresence = typeof presence === 'string' ? (presence as string) : null;
+  const fade = cssPresence ? 1 : presence;
 
   const shadowColor = toneValue.interpolate({
     inputRange: [0, 1],
@@ -1038,7 +1062,7 @@ export function GlassPanel({
       inputRange: [0, 1],
       outputRange: [material.light.shadowOpacity, material.dark.shadowOpacity],
     }),
-    presence,
+    fade,
   );
   const shadowRadius = toneValue.interpolate({
     inputRange: [0, 1],
@@ -1049,7 +1073,7 @@ export function GlassPanel({
       inputRange: [0, 1],
       outputRange: [material.light.elevation, material.dark.elevation],
     }),
-    presence,
+    fade,
   );
   const reflectionColor = toneValue.interpolate({
     inputRange: [0, 1],
@@ -1063,12 +1087,16 @@ export function GlassPanel({
         glassStyles.shell,
         {
           borderRadius: material.radius,
-          shadowColor,
-          shadowOpacity,
-          shadowRadius,
-          shadowOffset: material.shadowOffset,
-          elevation,
         },
+        cssPresence
+          ? null
+          : {
+              shadowColor,
+              shadowOpacity,
+              shadowRadius,
+              shadowOffset: material.shadowOffset,
+              elevation,
+            },
         style,
       ]}>
       <GlassMaterial

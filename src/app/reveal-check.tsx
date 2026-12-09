@@ -1,3 +1,4 @@
+import type { Metadata } from 'expo-router/server';
 import { useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
@@ -7,13 +8,19 @@ import {
   ScrollReveal,
   useSettledMount,
 } from '@/components/common/animations';
+import { PageTitle } from '@/components/common/PageTitle';
 import { BarChart, DonutChart } from '@/components/ui/charts';
+import { pageTitle } from '@/constants/app';
 
 const KPI_DELAYS = [0, 70, 140, 210, 280];
 const PANEL_DELAYS = [180, 250, 320, 380, 410, 440];
 
 function Tag({ id, children }: { id: string; children: ReactNode }) {
   return <View testID={id}>{children}</View>;
+}
+
+export function generateMetadata(): Metadata {
+  return { title: pageTitle('Reveal Check') };
 }
 
 export default function RevealCheck() {
@@ -23,6 +30,7 @@ export default function RevealCheck() {
 
   return (
     <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
+      <PageTitle page="Reveal Check" />
       <View style={{ flexDirection: 'row', gap: 12 }}>
         <Pressable testID="mount" onPress={() => setShown(true)} style={{ padding: 10, backgroundColor: '#ddd' }}>
           <Text>Mount</Text>

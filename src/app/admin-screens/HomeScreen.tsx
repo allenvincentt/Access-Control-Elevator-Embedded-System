@@ -1,3 +1,4 @@
+import type { Metadata } from "expo-router/server";
 import {
   memo,
   useCallback,
@@ -29,6 +30,7 @@ import {
   useInteraction,
   useSettledMount,
 } from "@/components/common/animations";
+import { pageTitle } from "@/constants/app";
 import { Skeleton } from "@/components/common/SkeletonLoader";
 import { HintRow } from "@/components/HintRow";
 import { Screen } from "@/components/layout/Screen";
@@ -48,14 +50,12 @@ import {
   fontFamily,
   gradient,
   layout,
-  palette,
   radius,
   shadow,
   spacing,
   typography,
 } from "@/constants/themeColor";
 import { useHomeOverview } from "@/hooks/useHomeOverview";
-import { useScannerPresence } from "@/hooks/useScannerPresence";
 import { DENIAL_LABELS } from "@/lib/errors";
 import {
   MOST_ACTIVE_DAYS,
@@ -137,27 +137,6 @@ function entryMeta(entry: ActivityEntry): string {
   if (entry.floor) parts.push(floorShortLabel(entry.floor));
   parts.push(entry.stage === "Face" ? "Badge + Face" : "Badge");
   return parts.join(" · ");
-}
-
-
-function SystemStatusPill({ tone, label }: { tone: Tone; label: string }) {
-  const meta = TONE[tone];
-  return (
-    <View
-      style={styles.statusPill}
-      accessibilityRole="summary"
-      accessibilityLabel={label}
-    >
-      <View pointerEvents="none" style={styles.statusSheen} />
-      <View style={[styles.statusDot, { backgroundColor: meta.fg }]} />
-      <Text
-        style={[styles.statusLabel, { color: colors.text }]}
-        numberOfLines={1}
-      >
-        {label}
-      </Text>
-    </View>
-  );
 }
 
 
@@ -411,10 +390,17 @@ export type HomeScreenProps = {
   onViewLogs?: () => void;
 };
 
+export function generateMetadata(): Metadata {
+  return { title: pageTitle("Home") };
+}
+
+function layoutTier(width: number) {
+  return width >= DESKTOP_WIDTH ? 2 : width >= TABLET_WIDTH ? 1 : 0;
+}
+
 export function HomeScreen({ onViewLogs }: HomeScreenProps) {
   const { overview, insights, loading, refreshing, error, refresh } =
     useHomeOverview();
-  const scanners = useScannerPresence();
 
   const { width: windowWidth } = useWindowDimensions();
   const [measured, setMeasured] = useState(0);
@@ -427,7 +413,9 @@ export function HomeScreen({ onViewLogs }: HomeScreenProps) {
 
   const handleLayout = useCallback((event: LayoutChangeEvent) => {
     const next = Math.round(event.nativeEvent.layout.width);
-    setMeasured((current) => (current === next ? current : next));
+    setMeasured((current) =>
+      current > 0 && layoutTier(current) === layoutTier(next) ? current : next,
+    );
   }, []);
 
   const width =
@@ -440,32 +428,16 @@ export function HomeScreen({ onViewLogs }: HomeScreenProps) {
   const wide = width >= TABLET_WIDTH;
 
   const kpiColumns = desktop ? 5 : wide ? 3 : 2;
-  const kpiWidth = Math.floor(
-    (width - spacing.md * (kpiColumns - 1)) / kpiColumns,
-  );
 
   const handleRefresh = useCallback(() => {
     void refresh();
-    scanners.refresh();
-  }, [refresh, scanners]);
-
-  const systemStatus = resolveSystemStatus(error, scanners);
+  }, [refresh]);
 
   return (
     <Screen
       refreshing={refreshing}
       onRefresh={handleRefresh}
-      header={
-        <ScreenHeader
-          title="Home"
-          right={
-            <SystemStatusPill
-              tone={systemStatus.tone}
-              label={wide ? systemStatus.label : systemStatus.shortLabel}
-            />
-          }
-        />
-      }
+      header={<ScreenHeader title="Home" />}
     >
       <View style={styles.content} onLayout={handleLayout}>
         {error ? (
@@ -475,14 +447,13 @@ export function HomeScreen({ onViewLogs }: HomeScreenProps) {
         ) : null}
 
         {loading && !overview ? (
-          <LoadingState columns={kpiColumns} itemWidth={kpiWidth} wide={wide} />
+          <LoadingState columns={kpiColumns} wide={wide} />
         ) : overview ? (
           <RevealGate open={revealed}>
             <Dashboard
               overview={overview}
               insights={insights}
               kpiColumns={kpiColumns}
-              kpiWidth={kpiWidth}
               desktop={desktop}
               wide={wide}
               onViewLogs={onViewLogs ? handleViewLogs : undefined}
@@ -498,7 +469,6 @@ const Dashboard = memo(function Dashboard({
   overview,
   insights,
   kpiColumns,
-  kpiWidth,
   desktop,
   wide,
   onViewLogs,
@@ -506,7 +476,6 @@ const Dashboard = memo(function Dashboard({
   overview: HomeOverview;
   insights: HomeInsights | null;
   kpiColumns: number;
-  kpiWidth: number;
   desktop: boolean;
   wide: boolean;
   onViewLogs?: () => void;
@@ -516,7 +485,6 @@ const Dashboard = memo(function Dashboard({
       <KpiGrid
         overview={overview}
         insights={insights}
-        itemWidth={kpiWidth}
         columns={kpiColumns}
       />
 
@@ -703,15 +671,21 @@ function AccessAttemptsPanel({
 
 const KPI_COUNT = 5;
 
+function kpiCell(columns: number): ViewStyle {
+  return {
+    width: `${100 / columns}%`,
+    minWidth: 0,
+    paddingHorizontal: spacing.md / 2,
+  };
+}
+
 function KpiGrid({
   overview,
   insights,
-  itemWidth,
   columns,
 }: {
   overview: HomeOverview;
   insights: HomeInsights | null;
-  itemWidth: number;
   columns: number;
 }) {
   const grantedRate = percent(overview.granted_today, overview.attempts_today);
@@ -730,10 +704,10 @@ function KpiGrid({
     ? insights.suspicious.proxy + insights.suspicious.tailgating
     : null;
 
-  const item = { width: itemWidth };
+  const item = kpiCell(columns);
   const leadSpans = columns === 2;
-  const firstItem = leadSpans ? styles.full : item;
-  const lastItem = !leadSpans && KPI_COUNT % columns === 1 ? styles.full : item;
+  const firstItem = leadSpans ? kpiCell(1) : item;
+  const lastItem = !leadSpans && KPI_COUNT % columns === 1 ? kpiCell(1) : item;
 
   return (
     <View style={styles.kpiGrid}>
@@ -1369,18 +1343,18 @@ function ViewLogsAction({
 
 function LoadingState({
   columns,
-  itemWidth,
   wide,
 }: {
   columns: number;
-  itemWidth: number;
   wide: boolean;
 }) {
   return (
     <>
       <View style={styles.kpiGrid}>
         {Array.from({ length: columns }).map((_, index) => (
-          <Skeleton key={index} width={itemWidth} height={148} rounded="lg" />
+          <View key={index} style={kpiCell(columns)}>
+            <Skeleton height={148} rounded="lg" />
+          </View>
         ))}
       </View>
       <View style={[styles.row, !wide && styles.rowStacked]}>
@@ -1394,39 +1368,6 @@ function LoadingState({
       <Skeleton height={280} rounded="lg" />
     </>
   );
-}
-
-
-function resolveSystemStatus(
-  error: string | null,
-  scanners: ReturnType<typeof useScannerPresence>,
-): { tone: Tone; label: string; shortLabel: string } {
-  if (error) {
-    return {
-      tone: "danger",
-      label: "Service degraded",
-      shortLabel: "Degraded",
-    };
-  }
-  if (scanners.supported && !scanners.reachable && !scanners.checking) {
-    return {
-      tone: "warning",
-      label: "Controller unreachable",
-      shortLabel: "No link",
-    };
-  }
-  if (scanners.supported && scanners.reachable && scanners.online === 0) {
-    return {
-      tone: "warning",
-      label: "No scanners online",
-      shortLabel: "No scanners",
-    };
-  }
-  return {
-    tone: "success",
-    label: "All Systems Operational",
-    shortLabel: "Operational",
-  };
 }
 
 
@@ -1471,42 +1412,11 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
 
-  statusPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.sm,
-    paddingVertical: 7,
-    paddingHorizontal: spacing.md,
-    borderRadius: radius.pill,
-    borderWidth: 1,
-    borderColor: palette.glassStroke,
-    backgroundColor: palette.glassFill,
-    overflow: "hidden",
-    ...shadow.sm,
-  },
-  statusSheen: {
-    position: "absolute",
-    top: 0,
-    left: "14%",
-    right: "14%",
-    height: 1,
-    backgroundColor: "rgba(255,255,255,0.75)",
-  },
-  statusDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  statusLabel: {
-    ...typography.caption,
-    fontFamily: fontFamily.bold,
-    fontWeight: "700",
-  },
-
   kpiGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: spacing.md,
+    rowGap: spacing.md,
+    marginHorizontal: -spacing.md / 2,
   },
   kpiCard: {
     flexGrow: 1,

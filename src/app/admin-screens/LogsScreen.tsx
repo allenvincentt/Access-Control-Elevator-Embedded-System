@@ -1,4 +1,5 @@
-import { memo } from "react";
+import type { Metadata } from "expo-router/server";
+import { memo, useEffect, useState, type ReactNode } from "react";
 import {
   Pressable,
   StyleSheet,
@@ -8,12 +9,13 @@ import {
   View,
 } from "react-native";
 
+import { pageTitle } from "@/constants/app";
 import { RevealGate, useSettledMount } from "@/components/common/animations";
 import { Skeleton } from "@/components/common/SkeletonLoader";
 import { HintRow } from "@/components/HintRow";
 import { Screen } from "@/components/layout/Screen";
 import { ScreenHeader } from "@/components/layout/ScreenHeader";
-import { Avatar } from "@/components/ui/Avatar";
+import { Avatar, type AvatarProps } from "@/components/ui/Avatar";
 import { Card } from "@/components/ui/Card";
 import { DateRangePicker } from "@/components/ui/DateRangePicker";
 import { Icon } from "@/components/ui/Icon";
@@ -58,6 +60,63 @@ const OUTCOME_TONE: Record<
 
 const REVEAL_LIMIT = 8;
 
+const ROW_PLACEHOLDER_HEIGHT = 114;
+const CARD_PLACEHOLDER_HEIGHT = 168;
+const SINGLE_STEP_ROWS = 12;
+
+function rowFrame(index: number) {
+  if (index < SINGLE_STEP_ROWS) return index + 1;
+  return SINGLE_STEP_ROWS + 1 + Math.floor((index - SINGLE_STEP_ROWS) / 2);
+}
+
+function afterFrames(frames: number, run: () => void) {
+  let left = frames;
+  let handle = requestAnimationFrame(function tick() {
+    left -= 1;
+    if (left > 0) {
+      handle = requestAnimationFrame(tick);
+      return;
+    }
+    run();
+  });
+  return () => cancelAnimationFrame(handle);
+}
+
+function StagedRow({
+  index,
+  height,
+  children,
+}: {
+  index: number;
+  height: number;
+  children: ReactNode;
+}) {
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    if (ready) return;
+    return afterFrames(rowFrame(index), () => setReady(true));
+  }, [index, ready]);
+
+  if (!ready) return <View style={{ height }} />;
+  return children;
+}
+
+function StagedAvatar({
+  index,
+  imageUri,
+  ...avatar
+}: AvatarProps & { index: number }) {
+  const [shown, setShown] = useState<string | null | undefined>(undefined);
+
+  useEffect(
+    () => afterFrames(rowFrame(index), () => setShown(imageUri)),
+    [imageUri, index],
+  );
+
+  return <Avatar {...avatar} imageUri={shown} />;
+}
+
 const TIME_FORMAT: Intl.DateTimeFormatOptions = {
   hour: "numeric",
   minute: "2-digit",
@@ -94,17 +153,20 @@ function PersonBadge({
   attempt,
   badge,
   photoUrl,
+  index,
   compact = false,
 }: {
   attempt: AccessAttempt;
   badge?: AttemptBadge;
   photoUrl?: string;
+  index: number;
   compact?: boolean;
 }) {
   const anonymized = isAnonymizedAttempt(attempt);
   return (
     <View style={styles.person}>
-      <Avatar
+      <StagedAvatar
+        index={index}
         name={attempt.staffName ?? ""}
         imageUri={photoUrl}
         size={compact ? 40 : 38}
@@ -197,17 +259,24 @@ const AttemptRow = memo(function AttemptRow({
   attempt,
   badge,
   photoUrl,
+  index,
 }: {
   attempt: AccessAttempt;
   badge?: AttemptBadge;
   photoUrl?: string;
+  index: number;
 }) {
   const at = new Date(attempt.occurredAt);
 
   return (
     <View style={styles.tRow}>
       <View style={[styles.tCell, styles.colPerson]}>
-        <PersonBadge attempt={attempt} badge={badge} photoUrl={photoUrl} />
+        <PersonBadge
+          attempt={attempt}
+          badge={badge}
+          photoUrl={photoUrl}
+          index={index}
+        />
       </View>
       <View style={[styles.tCell, styles.colWhen]}>
         <Text style={styles.whenDay}>{formatDay(at)}</Text>
@@ -247,6 +316,7 @@ const AttemptCard = memo(function AttemptCard({
           attempt={attempt}
           badge={badge}
           photoUrl={photoUrl}
+          index={index}
           compact
         />
         <OutcomePill outcome={attempt.outcome} />
@@ -272,6 +342,10 @@ const AttemptCard = memo(function AttemptCard({
     </Card>
   );
 });
+
+export function generateMetadata(): Metadata {
+  return { title: pageTitle("Access Logs") };
+}
 
 export function LogsScreen() {
   const {
@@ -453,13 +527,16 @@ export function LogsScreen() {
           {attempts.map((attempt, index) => (
             <View key={attempt.key}>
               {index > 0 ? <View style={styles.tDivider} /> : null}
-              <AttemptRow
-                attempt={attempt}
-                badge={attempt.staffId ? badges[attempt.staffId] : undefined}
-                photoUrl={photoFor(
-                  attempt.staffId ? badges[attempt.staffId] : undefined,
-                )}
-              />
+              <StagedRow index={index} height={ROW_PLACEHOLDER_HEIGHT}>
+                <AttemptRow
+                  attempt={attempt}
+                  index={index}
+                  badge={attempt.staffId ? badges[attempt.staffId] : undefined}
+                  photoUrl={photoFor(
+                    attempt.staffId ? badges[attempt.staffId] : undefined,
+                  )}
+                />
+              </StagedRow>
             </View>
           ))}
           {pagination}
@@ -468,15 +545,20 @@ export function LogsScreen() {
         <RevealGate open={revealed}>
           <View style={[styles.list, paging && styles.paging]}>
             {attempts.map((attempt, index) => (
-              <AttemptCard
+              <StagedRow
                 key={attempt.key}
-                attempt={attempt}
                 index={index}
-                badge={attempt.staffId ? badges[attempt.staffId] : undefined}
-                photoUrl={photoFor(
-                  attempt.staffId ? badges[attempt.staffId] : undefined,
-                )}
-              />
+                height={CARD_PLACEHOLDER_HEIGHT}
+              >
+                <AttemptCard
+                  attempt={attempt}
+                  index={index}
+                  badge={attempt.staffId ? badges[attempt.staffId] : undefined}
+                  photoUrl={photoFor(
+                    attempt.staffId ? badges[attempt.staffId] : undefined,
+                  )}
+                />
+              </StagedRow>
             ))}
           </View>
         </RevealGate>

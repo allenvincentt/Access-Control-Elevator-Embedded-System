@@ -187,7 +187,7 @@ export function BarcodeScannerScreen({
     <CameraPermissionGate
       icon="qr"
       title="Camera access needed"
-      reason="Elevator System needs the camera to scan the access barcode before you can continue to face verification."
+      reason="Monji needs the camera to scan the access barcode before you can continue to face verification."
     >
       <ScannerScaffold
         step="Step 1 of 3"

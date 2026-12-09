@@ -1,3 +1,4 @@
+import type { Metadata } from "expo-router/server";
 import { useRef, useState } from "react";
 import {
   Platform,
@@ -9,6 +10,7 @@ import {
   View,
 } from "react-native";
 
+import { pageTitle } from "@/constants/app";
 import { Skeleton } from "@/components/common/SkeletonLoader";
 import { useSnackbar } from "@/components/common/Snackbar";
 import { HintRow } from "@/components/HintRow";
@@ -215,6 +217,10 @@ function StaffTableRow({
       </View>
     </View>
   );
+}
+
+export function generateMetadata(): Metadata {
+  return { title: pageTitle("Staff") };
 }
 
 export function StaffScreen({ onCreate, onEdit, onReenrol }: StaffScreenProps) {

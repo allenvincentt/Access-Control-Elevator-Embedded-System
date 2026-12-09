@@ -1,3 +1,4 @@
+import type { Metadata } from "expo-router/server";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Platform,
@@ -19,6 +20,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { HumanDetectionScreen } from "@/mobile/scanner-screens/HumanDetectionScreen";
 import { ScannerFlow } from "@/mobile/scanner-screens/ScannerFlow";
+import { pageTitle } from "@/constants/app";
 import { HintRow } from "@/components/HintRow";
 import { useSnackbar } from "@/components/common/Snackbar";
 import { Input } from "@/components/ui/Input";
@@ -53,6 +55,10 @@ const WELCOME_LINE_DESKTOP = 40;
 const DESKTOP_CARD_WIDTH = 460;
 const FORM_MAX_WIDTH = 440;
 const IS_MOBILE_APP = Platform.OS !== "web";
+
+export function generateMetadata(): Metadata {
+  return { title: pageTitle("Sign In") };
+}
 
 export function SignInScreen() {
   const { signIn } = useAuth();

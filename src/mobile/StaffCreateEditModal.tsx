@@ -230,10 +230,10 @@ function StaffFormModal({
   const createLabel = isGuest ? "Confirm" : "Continue";
 
   const summary = isEdit
-    ? "Update the badge, role, floor access, photo or status."
+    ? "Update badge, role, floors, photo or status."
     : isGuest
-      ? "Add a guest and confirm — no face registration needed."
-      : "Add a person, choose their floors, then register their face.";
+      ? "No face registration needed."
+      : "Add details, then register their face.";
 
   return (
     <Modal
@@ -329,8 +329,7 @@ function StaffFormModal({
               </Text>
             </View>
             <Text style={styles.lockedNote}>
-              Name and Gmail are fixed after creation. Delete and re-add the
-              record if they change.
+              Name and Gmail can't be changed after creation.
             </Text>
           </View>
         ) : (
@@ -373,7 +372,7 @@ function StaffFormModal({
           autoCapitalize="characters"
           autoCorrect={false}
           editable={!submitting}
-          helperText="This is the value encoded in the staff barcode."
+          helperText="Encoded in the staff barcode."
           returnKeyType="done"
           containerStyle={styles.field}
         />
@@ -389,8 +388,8 @@ function StaffFormModal({
           disabled={isEdit}
           helperText={
             isGuest
-              ? "Guests pass on the badge scan alone. Their face is captured at the door, not matched."
-              : "Company personnel must pass badge and face verification."
+              ? "Badge scan only. Face is captured, not matched."
+              : "Badge and face verification required."
           }
           containerStyle={styles.field}
         />
@@ -404,7 +403,7 @@ function StaffFormModal({
           onChange={(value) => set("authorizedFloors", value as FloorKey[])}
           placeholder="Main Lobby only"
           sheetTitle="Authorized floors"
-          helperText={`${floorShortLabel(MANDATORY_FLOOR)} is always included and cannot be removed.`}
+          helperText={`${floorShortLabel(MANDATORY_FLOOR)} is always included.`}
           containerStyle={styles.field}
         />
 
@@ -446,15 +445,12 @@ function StaffFormModal({
 
         {isEdit ? null : isGuest ? (
           <HintRow tone="info" title="Next step">
-            Confirm to add the guest straight away. At the door they only scan
-            their badge — the camera captures their face for the log, but it is
-            never matched against an enrolled template.
+            Guests scan their badge only. Their face is logged, never matched.
           </HintRow>
         ) : (
           <HintRow tone="info" title="Next step">
-            After saving, the camera opens to register this person’s face. Only
-            the mathematical face template is stored — no face photo is
-            uploaded.
+            The camera opens next to register their face. Only a face template
+            is stored, not a photo.
           </HintRow>
         )}
       </View>
