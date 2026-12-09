@@ -12,7 +12,7 @@ static const char *STATUS_CHAR_UUID = "6e6c0002-b5a3-f393-e0a9-e50e24dcca9e";
 static const char *COMMAND_CHAR_UUID = "6e6c0003-b5a3-f393-e0a9-e50e24dcca9e";
 static const char *BOARDING_CHAR_UUID = "6e6c0004-b5a3-f393-e0a9-e50e24dcca9e";
 static const char *DEVICE_KEY = "Elevator123";
-static const char *FIRMWARE_BUILD = "260926-3";
+static const char *FIRMWARE_BUILD = "261210-1";
 
 static const uint8_t INSIDE_FLOOR_BUTTON_COUNT = 3;
 static const uint8_t HALL_CALL_COUNT = 4;
@@ -26,7 +26,7 @@ static const uint8_t HALL_CALL_FLOOR[HALL_CALL_COUNT] = {0, 1, 1, 2};
 static const bool HALL_CALL_IS_UP[HALL_CALL_COUNT] = {true, true, false, false};
 static const char *HALL_CALL_LABEL[HALL_CALL_COUNT] = {
   "FirstFloor/Up", "SecondFloor/Up", "SecondFloor/Down", "ThirdFloor/Down"};
-
+  
 static const uint8_t PIN_MOTOR_IN1 = 26;
 static const uint8_t PIN_MOTOR_IN2 = 27;
 static const uint8_t PIN_MOTOR_ENA = 14;
@@ -52,9 +52,7 @@ static const uint8_t LOBBY_FLOOR = 0;
 static const uint32_t DOOR_BOARDING_HOLD_MS = 8000;
 static const uint32_t DOOR_ARRIVAL_HOLD_MS = 5000;
 static const uint32_t DOOR_TRAVEL_MS = 900;
-static const bool HOMING_ENABLED = false;
-static const uint32_t FLOOR_TRAVEL_TIMEOUT_MS = 4000;
-static const uint32_t HOMING_TIMEOUT_MS = 10000;
+static const bool HOMING_ENABLED = true;
 static const uint32_t FLOOR_SWITCH_DEBOUNCE_MS = 8;
 static const uint32_t MOTOR_BRAKE_MS = 300;
 static const uint32_t MOTOR_KICK_MS = 150;
@@ -77,7 +75,7 @@ static const uint32_t MOTOR_PWM_FREQ = 20000;
 static const uint8_t MOTOR_PWM_BITS = 8;
 static const uint8_t MOTOR_PWM_CHANNEL = 0;
 static const uint8_t MOTOR_KICK_DUTY = 255;
-static const uint8_t MOTOR_CRUISE_DUTY = 190;
+static const uint8_t MOTOR_CRUISE_DUTY = 230;
 
 static const uint32_t SERVO_PWM_FREQ = 50;
 static const uint8_t SERVO_PWM_BITS = 16;
@@ -90,12 +88,13 @@ static const uint8_t SERVO_MAX_DEG = 180;
 
 static const uint16_t SERVO_US_MIN_SAFE = 600;
 static const uint16_t SERVO_US_MAX_SAFE = 2400;
+  
+static const uint8_t DOOR_LEFT_CLOSED_DEG = 60;
+static const uint8_t DOOR_RIGHT_CLOSED_DEG = 60;
 
-static const uint8_t DOOR_LEFT_CLOSED_DEG = 90;
-static const uint8_t DOOR_RIGHT_CLOSED_DEG = 90;
-
-static const uint8_t DOOR_TRAVEL_DEG = 65;
-static const bool DOOR_LEFT_OPENS_CW = false;
+static const uint8_t DOOR_TRAVEL_DEG = 95;
+static const bool DOOR_LEFT_OPENS_CW = true;
+static const bool DOOR_RIGHT_OPENS_CW = true;
 
 static const bool SERVO_TRIM_MODE = false;
 
@@ -216,6 +215,7 @@ enum RidePhase {
 };
 
 static void publishStatus();
+static void drawScreen();
 static void publishBoarding();
 static void resetRide();
 static void restartCount();
@@ -265,7 +265,6 @@ static uint32_t lastServoWriteAt = 0;
 
 static uint32_t doorMotionStartedAt = 0;
 static uint32_t doorOpenSince = 0;
-static uint32_t segmentStartedAt = 0;
 static uint32_t settleStartedAt = 0;
 static uint32_t arrivalPhaseStartedAt = 0;
 static uint32_t arrivalChimeMs = 0;
@@ -274,7 +273,8 @@ static uint32_t grantOpenedAt = 0;
 static uint32_t lastInputAt = 0;
 static bool motorRunning = false;
 static bool emergencyActive = false;
-static bool liftFault = false;
+static bool positionLost = false;
+static bool resumeAfterSync = false;
 
 static bool floorSwitchStable[3] = {false, false, false};
 static bool floorSwitchLastRead[3] = {false, false, false};
@@ -556,45 +556,55 @@ static void initFloorSwitches() {
   }
 }
 
-static bool homeToLobby() {
+static void showHomingFloor(uint8_t floor) {
+  currentFloor = floor;
+  displayFloor = floor;
+  drawScreen();
+}
+
+static void homeToLobby() {
   int8_t sensed = sensedFloor();
-  if (sensed >= 0) {
-    currentFloor = (uint8_t)sensed;
-    Serial.print("[home] car parked at ");
-    Serial.println(FLOOR_KEY[currentFloor]);
-    return true;
-  }
 
   if (!HOMING_ENABLED) {
-    currentFloor = LOBBY_FLOOR;
-    Serial.println("[home] no floor switch pressed, homing off, assuming FirstFloor");
-    return true;
+    currentFloor = sensed >= 0 ? (uint8_t)sensed : LOBBY_FLOOR;
+    Serial.print("[home] homing off, starting at ");
+    Serial.println(FLOOR_KEY[currentFloor]);
+    return;
   }
 
-  Serial.println("[home] no floor switch pressed, driving down to the lobby");
+  if (floorSwitchStable[LOBBY_FLOOR]) {
+    currentFloor = LOBBY_FLOOR;
+    Serial.println("[home] car already at the lobby");
+    return;
+  }
+
+  if (sensed >= 0) {
+    showHomingFloor((uint8_t)sensed);
+  }
+
+  Serial.println("[home] lobby switch not pressed, driving down to the lobby");
   floorSwitchHit = -1;
   motorStart(-1);
-  uint32_t startedAt = millis();
-  while (millis() - startedAt < HOMING_TIMEOUT_MS) {
+  for (;;) {
     serviceMotor();
     pollFloorSwitches();
-    if (floorSwitchHit == (int8_t)LOBBY_FLOOR) {
+    int8_t hit = floorSwitchHit;
+    floorSwitchHit = -1;
+    if (hit == (int8_t)LOBBY_FLOOR) {
       motorBrake();
       delay(MOTOR_BRAKE_MS);
       motorStop();
-      floorSwitchHit = -1;
-      currentFloor = LOBBY_FLOOR;
+      showHomingFloor(LOBBY_FLOOR);
       Serial.println("[home] lobby switch hit, car homed");
-      return true;
+      return;
+    }
+    if (hit >= 0) {
+      showHomingFloor((uint8_t)hit);
+      Serial.print("[home] passing ");
+      Serial.println(FLOOR_KEY[hit]);
     }
     delay(2);
   }
-
-  motorStop();
-  floorSwitchHit = -1;
-  currentFloor = LOBBY_FLOOR;
-  Serial.println("[home] FAULT: lobby switch never closed, lift locked until a floor switch is pressed");
-  return false;
 }
 
 static uint16_t clampServoUs(uint16_t microseconds) {
@@ -619,7 +629,7 @@ static uint16_t servoUsForDegrees(uint8_t degrees) {
 
 static uint8_t doorAngleFor(bool leftLeaf, uint16_t permille) {
   int16_t offset = (int16_t)(((uint32_t)DOOR_TRAVEL_DEG * permille) / 1000);
-  bool clockwise = leftLeaf ? DOOR_LEFT_OPENS_CW : !DOOR_LEFT_OPENS_CW;
+  bool clockwise = leftLeaf ? DOOR_LEFT_OPENS_CW : DOOR_RIGHT_OPENS_CW;
   int16_t rest = (int16_t)(leftLeaf ? DOOR_LEFT_CLOSED_DEG : DOOR_RIGHT_CLOSED_DEG);
   int16_t degrees = rest + (clockwise ? offset : -offset);
 
@@ -1419,7 +1429,8 @@ static void processJoin(const String &body) {
     return;
   }
 
-  if (!grantIncludesFloor(body, FLOOR_KEY[selectedFloorIndex])) {
+  if (selectedFloorIndex != (int8_t)LOBBY_FLOOR &&
+      !grantIncludesFloor(body, FLOOR_KEY[selectedFloorIndex])) {
     ackOk = false;
     ackError = "floor_locked";
     Serial.print("[ride] join rejected: badge not cleared for the locked destination ");
@@ -1456,11 +1467,10 @@ static void processGrant(const String &body) {
     return;
   }
 
-  if (state != STATE_IDLE || liftFault) {
+  if (state != STATE_IDLE) {
     ackOk = false;
     ackError = "busy";
-    Serial.println(liftFault ? "[grant] rejected: lift fault, car position unknown"
-                             : "[grant] rejected: elevator busy");
+    Serial.println("[grant] rejected: elevator busy");
     return;
   }
 
@@ -1479,6 +1489,8 @@ static void processGrant(const String &body) {
     Serial.println("[grant] rejected: no authorized floors in payload");
     return;
   }
+
+  floorAuthorized[LOBBY_FLOOR] = true;
 
   extractJsonString(body, "token", grantToken, sizeof(grantToken));
   extractJsonString(body, "staff", grantStaff, sizeof(grantStaff));
@@ -1956,12 +1968,12 @@ static uint8_t nextStopInDirection(uint8_t from, int8_t direction) {
 static void beginMoving() {
   travelStep = travelDirection;
   displayFloor = currentFloor;
-  segmentStartedAt = millis();
   arrowFrame = 0;
-  arrowFrameAt = segmentStartedAt;
+  arrowFrameAt = millis();
   travelPhase = TRAVEL_MOVING;
   displayDirty = true;
   floorSwitchHit = -1;
+  positionLost = sensedFloor() < 0;
 
   publishStatus();
   motorStart(travelStep);
@@ -1969,6 +1981,9 @@ static void beginMoving() {
   Serial.print("[travel] door closed, moving ");
   Serial.print(travelStep > 0 ? "up to " : "down to ");
   Serial.println(FLOOR_KEY[selectedFloor]);
+  if (positionLost) {
+    Serial.println("[travel] no floor switch pressed, position syncs at the next switch");
+  }
 }
 
 static void beginTrip(int8_t direction) {
@@ -2020,15 +2035,26 @@ static void startDispatch() {
     return;
   }
 
-  if (shouldStopAt(currentFloor, travelDirection)) {
+  int8_t sensed = sensedFloor();
+  bool lost = sensed < 0;
+  if (!lost && (uint8_t)sensed != currentFloor) {
+    currentFloor = (uint8_t)sensed;
+    displayFloor = currentFloor;
+    displayDirty = true;
+  }
+
+  if (!lost && shouldStopAt(currentFloor, travelDirection)) {
     serveCurrentFloor();
     return;
   }
 
   int8_t direction = chooseDirection();
   if (direction == 0) {
-    clearCallsAt(currentFloor, 0);
-    return;
+    if (!lost) {
+      clearCallsAt(currentFloor, 0);
+      return;
+    }
+    direction = -1;
   }
 
   Serial.print("[queue] dispatching ");
@@ -2245,11 +2271,6 @@ static void onDoorButton() {
     return;
   }
 
-  if (liftFault) {
-    Serial.println("[door] button ignored, car may be between floors");
-    return;
-  }
-
   if (ridePhase == RIDE_VERIFYING || ridePhase == RIDE_COUNTING) {
     Serial.println("[ride] check interrupted at the door button, reopening");
     rideFault = "none";
@@ -2339,40 +2360,22 @@ static void pollButtons() {
   }
 }
 
-static void tripLiftFault() {
-  motorStop();
-  liftFault = true;
-  clearAllCalls();
-  travelDirection = 0;
-  sessionResult = "cancelled";
-  enterIdle();
-  startTone(CHECK_FAILED_TONE, CHECK_FAILED_TONE_STEPS, false);
-  Serial.println("[travel] FAULT: no floor switch closed in time, motor stopped, lift locked");
-  Serial.println("[travel] move the car onto any floor switch to clear the fault");
-  publishStatus();
-}
-
-static void serviceLiftFault() {
-  int8_t hit = floorSwitchHit;
-  floorSwitchHit = -1;
-  if (hit < 0) {
-    return;
-  }
-  liftFault = false;
-  currentFloor = (uint8_t)hit;
-  selectedFloor = currentFloor;
-  displayFloor = currentFloor;
-  displayDirty = true;
-  Serial.print("[travel] fault cleared, car found at ");
-  Serial.println(FLOOR_KEY[currentFloor]);
-  publishStatus();
-}
-
 static void serviceTravel(uint32_t now) {
   if (travelPhase == TRAVEL_SETTLING) {
-    if (now - settleStartedAt >= MOTOR_BRAKE_MS) {
-      beginArrivalSequence();
+    if (now - settleStartedAt < MOTOR_BRAKE_MS) {
+      return;
     }
+    if (resumeAfterSync) {
+      resumeAfterSync = false;
+      int8_t direction = chooseDirection();
+      if (direction != 0) {
+        travelDirection = direction;
+        selectedFloor = nextStopInDirection(currentFloor, direction);
+        beginMoving();
+        return;
+      }
+    }
+    beginArrivalSequence();
     return;
   }
 
@@ -2399,14 +2402,17 @@ static void serviceTravel(uint32_t now) {
   int8_t hit = floorSwitchHit;
   floorSwitchHit = -1;
 
-  if (hit < 0 || (uint8_t)hit == currentFloor) {
-    if (now - segmentStartedAt >= FLOOR_TRAVEL_TIMEOUT_MS) {
-      tripLiftFault();
-    }
+  if (hit < 0 || (!positionLost && (uint8_t)hit == currentFloor)) {
     return;
   }
 
-  if ((int8_t)hit != (int8_t)currentFloor + travelStep) {
+  bool synced = positionLost;
+  positionLost = false;
+
+  if (synced) {
+    Serial.print("[travel] position synced at ");
+    Serial.println(FLOOR_KEY[hit]);
+  } else if ((int8_t)hit != (int8_t)currentFloor + travelStep) {
     Serial.print("[travel] skipped a floor, the ");
     Serial.print(FLOOR_KEY[hit]);
     Serial.println(" switch closed, trusting the switch");
@@ -2414,10 +2420,20 @@ static void serviceTravel(uint32_t now) {
 
   displayFloor = (uint8_t)hit;
   currentFloor = displayFloor;
-  segmentStartedAt = now;
   arrowFrame = 0;
   arrowFrameAt = now;
   displayDirty = true;
+
+  if (synced && anyCallPending() && !shouldStopAt(currentFloor, travelDirection) &&
+      !callsInDirection(currentFloor, travelDirection)) {
+    motorBrake();
+    travelPhase = TRAVEL_SETTLING;
+    settleStartedAt = now;
+    resumeAfterSync = true;
+    Serial.println("[travel] request is the other way, reversing");
+    publishStatus();
+    return;
+  }
 
   bool atEnd = (travelStep > 0 && currentFloor == 2) || (travelStep < 0 && currentFloor == 0);
   if (atEnd || shouldStopAt(currentFloor, travelDirection) ||
@@ -2473,11 +2489,6 @@ static void serviceRide(uint32_t now) {
 
 static void serviceStateMachine() {
   uint32_t now = millis();
-
-  if (liftFault) {
-    serviceLiftFault();
-    return;
-  }
 
   if (rideActive()) {
     serviceRide(now);
@@ -2607,7 +2618,9 @@ void setup() {
 
   currentFloor = LOBBY_FLOOR;
   initFloorSwitches();
-  liftFault = SERVO_TRIM_MODE ? false : !homeToLobby();
+  if (!SERVO_TRIM_MODE) {
+    homeToLobby();
+  }
   selectedFloor = currentFloor;
   enterIdle();
 
