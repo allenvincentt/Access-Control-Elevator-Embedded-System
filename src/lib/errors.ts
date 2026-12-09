@@ -20,6 +20,7 @@ const CONSTRAINT_MESSAGES: Record<string, string> = {
 
 const CODE_MESSAGES: Record<string, string> = {
   NOT_AUTHORIZED: 'Your account does not have permission to do that.',
+  RATE_LIMITED: 'Too many scans at once. Wait a minute and try again.',
   NOT_AUTHENTICATED: 'Your session has expired. Sign in again.',
   STAFF_NOT_FOUND: 'That staff record no longer exists.',
   SAMPLES_INVALID: 'The face capture data was malformed. Capture again.',

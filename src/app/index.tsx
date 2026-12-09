@@ -3,6 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import { SignInScreen } from '@/app/auth/SignInScreen';
 import { PageTitle } from '@/components/common/PageTitle';
+import { Loading } from '@/components/common/Loading';
 import { HintRow } from '@/components/HintRow';
 import { AppShell } from '@/components/layout/AppShell';
 import { Screen } from '@/components/layout/Screen';
@@ -35,10 +36,19 @@ export function generateMetadata(): Metadata {
 }
 
 export default function Index() {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, isRestoring } = useAuth();
 
   if (!IS_SUPABASE_CONFIGURED) {
     return <ConfigurationScreen />;
+  }
+
+  if (isRestoring) {
+    return (
+      <>
+        <PageTitle page="Sign In" />
+        <Loading fullscreen />
+      </>
+    );
   }
 
   return isAuthenticated ? (

@@ -96,5 +96,29 @@ const nativeAdapter: SupabaseStorageAdapter = {
   },
 };
 
+export const sessionStorageAdapter: SupabaseStorageAdapter = {
+  async getItem(key) {
+    try {
+      return globalThis.sessionStorage?.getItem(key) ?? null;
+    } catch {
+      return null;
+    }
+  },
+  async setItem(key, value) {
+    try {
+      globalThis.sessionStorage?.setItem(key, value);
+    } catch {
+      return;
+    }
+  },
+  async removeItem(key) {
+    try {
+      globalThis.sessionStorage?.removeItem(key);
+    } catch {
+      return;
+    }
+  },
+};
+
 export const secureStorageAdapter: SupabaseStorageAdapter =
   Platform.OS === 'web' ? webAdapter : nativeAdapter;

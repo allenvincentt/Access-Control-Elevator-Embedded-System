@@ -3,14 +3,17 @@ import { AppState, Platform } from 'react-native';
 import { createClient } from '@supabase/supabase-js';
 
 import { SUPABASE_ANON_KEY, SUPABASE_URL } from '@/lib/env';
-import { secureStorageAdapter } from '@/lib/secureStorage';
+import { secureStorageAdapter, sessionStorageAdapter } from '@/lib/secureStorage';
 import type { Database } from '@/types/database';
 
 const LEGACY_AUTH_STORAGE_KEY = `sb-${new URL(SUPABASE_URL).hostname.split('.')[0]}-auth-token`;
 
+const IS_BROWSER = Platform.OS === 'web' && typeof window !== 'undefined';
+
 export const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: {
-    persistSession: false,
+    persistSession: IS_BROWSER,
+    ...(IS_BROWSER ? { storage: sessionStorageAdapter } : {}),
     autoRefreshToken: true,
     detectSessionInUrl: false,
     flowType: 'pkce',

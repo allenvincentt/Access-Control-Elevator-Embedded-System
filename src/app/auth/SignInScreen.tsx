@@ -1,3 +1,4 @@
+import { Redirect } from "expo-router";
 import type { Metadata } from "expo-router/server";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -524,4 +525,6 @@ const styles = StyleSheet.create({
   },
 });
 
-export default SignInScreen;
+export default function SignInRoute() {
+  return <Redirect href="/" />;
+}
