@@ -9,6 +9,9 @@ dist/
 web-build/
 expo-env.d.ts
 
+# Supabase
+supabase/
+
 # Native
 .kotlin/
 *.orig.*
@@ -31,7 +34,12 @@ yarn-error.*
 *.pem
 
 # local env files
+.env
 .env*.local
+
+# Ignore Claude Code files and directories
+CLAUDE.md
+.claude/
 
 # typescript
 *.tsbuildinfo
