@@ -12,7 +12,7 @@ static const char *STATUS_CHAR_UUID = "6e6c0002-b5a3-f393-e0a9-e50e24dcca9e";
 static const char *COMMAND_CHAR_UUID = "6e6c0003-b5a3-f393-e0a9-e50e24dcca9e";
 static const char *BOARDING_CHAR_UUID = "6e6c0004-b5a3-f393-e0a9-e50e24dcca9e";
 static const char *DEVICE_KEY = "Elevator123";
-static const char *FIRMWARE_BUILD = "261210-2";
+static const char *FIRMWARE_BUILD = "261210-4";
 
 static const uint8_t INSIDE_FLOOR_BUTTON_COUNT = 3;
 static const uint8_t HALL_CALL_COUNT = 4;
@@ -70,6 +70,7 @@ static const uint32_t CABIN_REPORT_STALE_MS = 5000;
 static const uint32_t CABIN_CONFIRM_MS = 2500;
 static const uint32_t CABIN_SETTLE_MS = 4000;
 static const uint32_t VACATE_CLEAR_MS = 3000;
+static const uint32_t HALL_STOP_WAIT_MS = 5000;
 static const uint8_t ACK_SLOTS = 4;
 static const uint8_t COMMAND_SLOTS = 4;
 static const size_t BLE_PACKET_MAX_BYTES = 180;
@@ -222,6 +223,7 @@ enum RidePhase {
 static void publishStatus();
 static void drawScreen();
 static void publishBoarding();
+static void cancelRide(const char *fault);
 static void resetRide();
 static void restartCount();
 static bool rideActive();
@@ -341,6 +343,8 @@ static uint32_t idleClosedSince = 0;
 static bool vacateEmptying = false;
 static uint32_t vacateEmptySince = 0;
 static bool emergencyRelease = false;
+static bool hallStopWaiting = false;
+static uint32_t hallStopSince = 0;
 
 static bool buttonStableHigh[BUTTON_COUNT];
 static bool buttonLastReadHigh[BUTTON_COUNT];
@@ -498,6 +502,7 @@ static void setEmergency(bool active) {
     if (doorState == DOOR_OPEN) {
       armDoorHold(millis());
     }
+    publishBoarding();
   }
   publishStatus();
 }
@@ -1507,6 +1512,13 @@ static void processJoin(const String &body) {
 static void processGrant(const String &body) {
   ackAction = "grant";
 
+  if (emergencyActive) {
+    ackOk = false;
+    ackError = "busy";
+    Serial.println("[grant] rejected: emergency active");
+    return;
+  }
+
   if (state == STATE_DOOR_OPEN && ridePhase == RIDE_BOARDING) {
     processJoin(body);
     return;
@@ -1593,6 +1605,13 @@ static void processReset() {
   lastInputAt = millis();
   ackOk = true;
   ackError = "none";
+
+  if (state != STATE_TRAVELING && (rideActive() || ridePhase == RIDE_CLEARED)) {
+    motorStop();
+    cancelRide("cancelled");
+    Serial.println("[reset] session cancelled, door opening or held open");
+    return;
+  }
 
   if (rideActive()) {
     rideFault = "cancelled";
@@ -1776,18 +1795,13 @@ static void processVerify(const String &body) {
 }
 
 static void processOccupancy(const String &body) {
-  ackAction = "occupancy";
-
   if (ridePhase != RIDE_COUNTING) {
-    ackOk = false;
-    ackError = "not_counting";
     return;
   }
 
   int32_t count = extractJsonInt(body, "count", -1);
   if (count < 0 || count > (int32_t)RIDER_LIMIT) {
-    ackOk = false;
-    ackError = "bad_count";
+    Serial.println("[ride] count rejected, out of range");
     return;
   }
 
@@ -1807,9 +1821,6 @@ static void processOccupancy(const String &body) {
   if (confirmed && observedRiders > peakRiders) {
     peakRiders = observedRiders;
   }
-
-  ackOk = true;
-  ackError = "none";
 
   Serial.print("[ride] count ");
   Serial.print((unsigned)observedRiders);
@@ -1855,6 +1866,11 @@ static void processCommand(const String &body) {
     return;
   }
 
+  if (oversize == 0 && strcmp(action, "occupancy") == 0 && commandAuthorized(body)) {
+    processOccupancy(body);
+    return;
+  }
+
   Serial.print("[command] rx ");
   Serial.print(body.length());
   Serial.print(" bytes, cmd_id=");
@@ -1889,8 +1905,6 @@ static void processCommand(const String &body) {
     processGrant(body);
   } else if (strcmp(action, "verify") == 0) {
     processVerify(body);
-  } else if (strcmp(action, "occupancy") == 0) {
-    processOccupancy(body);
   } else if (strcmp(action, "reset") == 0) {
     processReset();
   } else {
@@ -2068,6 +2082,22 @@ static void beginTrip(int8_t direction) {
   publishStatus();
 }
 
+static void beginHallStopWait() {
+  hallStopWaiting = true;
+  hallStopSince = millis();
+  Serial.print("[hall] waiting ");
+  Serial.print(HALL_STOP_WAIT_MS / 1000);
+  Serial.print("s for 2FA at ");
+  Serial.println(FLOOR_KEY[currentFloor]);
+}
+
+static bool hallStopWaitActive() {
+  if (hallStopWaiting && millis() - hallStopSince >= HALL_STOP_WAIT_MS) {
+    hallStopWaiting = false;
+  }
+  return hallStopWaiting;
+}
+
 static void serveCurrentFloor() {
   clearCallsAt(currentFloor, travelDirection);
   lastInputAt = millis();
@@ -2083,7 +2113,8 @@ static void serveCurrentFloor() {
   } else {
     Serial.print("[queue] call at ");
     Serial.print(FLOOR_KEY[currentFloor]);
-    Serial.println(" dropped, door needs a verified authorization");
+    Serial.println(" reached, door needs a verified authorization");
+    beginHallStopWait();
   }
   publishStatus();
 }
@@ -2100,6 +2131,10 @@ static void startDispatch() {
   }
   if (!cabinTrusted() &&
       (!idleClosed || millis() - idleClosedSince < CABIN_SETTLE_MS || cabinOccupiedNow())) {
+    return;
+  }
+
+  if (hallStopWaitActive() && !cabinTrusted()) {
     return;
   }
 
@@ -2148,6 +2183,7 @@ static void beginArrivalSequence() {
 }
 
 static void finishArrival() {
+  bool hallStop = callUp[currentFloor] || callDown[currentFloor];
   clearCallsAt(currentFloor, travelDirection);
   if (!callsInDirection(currentFloor, travelDirection)) {
     travelDirection = 0;
@@ -2170,6 +2206,9 @@ static void finishArrival() {
     beginDoorMotion(true);
   } else {
     Serial.println("[door] staying closed, 2FA not completed for this floor");
+    if (hallStop) {
+      beginHallStopWait();
+    }
   }
   emergencyRelease = false;
 
@@ -2314,6 +2353,13 @@ static void onHallCallButton(uint8_t slot) {
 
   if (!cabinTrusted() && cabinOccupiedNow()) {
     Serial.print("[hall] ignored, someone inside has not scanned: ");
+    Serial.println(HALL_CALL_LABEL[slot]);
+    return;
+  }
+
+  if (floor == currentFloor && state == STATE_IDLE && doorState == DOOR_CLOSED &&
+      hallStopWaitActive()) {
+    Serial.print("[hall] already here, waiting for 2FA: ");
     Serial.println(HALL_CALL_LABEL[slot]);
     return;
   }
@@ -2505,7 +2551,7 @@ static void serviceTravel(uint32_t now) {
   arrowFrameAt = now;
   displayDirty = true;
 
-  if (synced && anyCallPending() && !shouldStopAt(currentFloor, travelDirection) &&
+  if (synced && !emergencyActive && !emergencyRelease && anyCallPending() && !shouldStopAt(currentFloor, travelDirection) &&
       !callsInDirection(currentFloor, travelDirection)) {
     motorBrake();
     travelPhase = TRAVEL_SETTLING;
